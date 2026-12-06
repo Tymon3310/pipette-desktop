@@ -72,6 +72,11 @@ export function useKeyboard() {
     bootGuardRef.current.onUnlock = cb
   }, [])
 
+  /** Shows the unlock dialog the boot guard uses (App registers it). */
+  const requestUnlock = useCallback(() => {
+    bootGuardRef.current.onUnlock?.()
+  }, [])
+
   const { reload } = useKeyboardReload(setState, refs)
   const { loadDummy, loadPipetteFile } = useKeyboardLoaders(setState, refs)
   const {
@@ -82,7 +87,7 @@ export function useKeyboard() {
   const {
     setBacklightBrightness, setBacklightEffect,
     setRgblightBrightness, setRgblightEffect, setRgblightEffectSpeed, setRgblightColor,
-    setVialRGBMode, setVialRGBSpeed, setVialRGBColor, setVialRGBBrightness, setVialRGBHSV,
+    setVialRGBMode, setVialRGBSpeed, setVialRGBColor, setVialRGBBrightness, setVialRGBHSV, setVialRGB,
     updateQmkSettingsValue,
   } = useKeyboardLighting(setState, stateRef, bumpActivity)
   const {
@@ -109,6 +114,8 @@ export function useKeyboard() {
     reset,
     refreshUnlockStatus,
     setBootGuardUnlock,
+    requestUnlock,
+    waitForUnlock,
     rejectPendingUnlock,
     loadDummy,
     loadPipetteFile,
@@ -135,6 +142,7 @@ export function useKeyboard() {
     setVialRGBColor,
     setVialRGBBrightness,
     setVialRGBHSV,
+    setVialRGB,
     serialize,
     serializeVialGui,
     applyDefinition,

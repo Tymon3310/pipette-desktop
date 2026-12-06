@@ -190,6 +190,7 @@ export const VIAL_API_MEMBER_KINDS = {
   typingTestTextStoreDelete: 'request',
   typingTestTextStoreImport: 'request',
   typingTestTextStoreImportConfirm: 'request',
+  typingTestTextStoreSave: 'request',
 
   // Key Label Hub
   keyLabelHubList: 'request',
@@ -433,6 +434,16 @@ export const VIAL_API_MEMBER_KINDS = {
 
   // Tray status
   trayStatusUpdate: 'request',
+
+  // MCP bridge
+  mcpRespond: 'request',
+  mcpStatus: 'request',
+  mcpInstallSidecar: 'request',
+  mcpBackupSave: 'request',
+  mcpBackupList: 'request',
+  mcpBackupLoad: 'request',
+  mcpOnRequest: 'listener',
+  mcpOnCancel: 'listener',
 } as const satisfies MemberKinds
 
 /** The members the shim builds: every VialAPI member except the web build's

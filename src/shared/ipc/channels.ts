@@ -1,8 +1,9 @@
 // The names of the events the app sends to the page. The Rust side defines
 // the same strings: src-tauri/src/events.rs (sync and packs),
-// src-tauri/src/main_window.rs (window visibility) and
-// src-tauri/src/updater.rs (update progress) and
-// src-tauri/src/keychron_dfu.rs (Keychron DFU flasher output).
+// src-tauri/src/main_window.rs (window visibility),
+// src-tauri/src/updater.rs (update progress),
+// src-tauri/src/keychron_dfu.rs (Keychron DFU flasher output) and
+// src-tauri/src/mcp_bridge/mod.rs (MCP requests).
 export const IpcChannels = {
   // Sync
   SYNC_PROGRESS: 'sync:progress',
@@ -22,4 +23,8 @@ export const IpcChannels = {
 
   // Keychron DFU flasher output
   KEYCHRON_DFU_OUTPUT: 'keychron:dfu-output',
+
+  // MCP bridge
+  MCP_REQUEST: 'mcp:request',
+  MCP_CANCEL: 'mcp:cancel',
 } as const

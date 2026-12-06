@@ -45,6 +45,7 @@ import { hubFavoriteApi } from './api/hub-favorite'
 import { hubAnalyticsApi } from './api/hub-analytics'
 import { hubPacksApi } from './api/hub-packs'
 import { keyLabelHubApi } from './api/key-label-hub'
+import { mcpApi } from './api/mcp'
 import { fakes } from './fakes'
 
 /** The members backed by backend commands, by domain. */
@@ -88,6 +89,7 @@ export const real = {
   ...hubPacksApi,
   ...keyLabelHubApi,
   ...keychronApi,
+  ...mcpApi,
 } satisfies Partial<VialAPI>
 
 export const implemented: Partial<VialAPI> = { ...real, ...fakes }
