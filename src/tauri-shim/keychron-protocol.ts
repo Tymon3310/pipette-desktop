@@ -113,6 +113,7 @@ import type {
 } from '../shared/types/keychron'
 import { emptyKeychronState } from '../shared/types/keychron'
 import { OKMC_SLOT_SIZE, parseOkmcSlot } from '../shared/keychron-okmc'
+import { isCurveOrdered, PROFILE_NAME_MAX_BYTES, truncateUtf8 } from '../shared/keychron-analog-limits'
 
 // Unify all Keychron debug toggles if a global debug flag is set
 if (typeof process !== 'undefined' && process?.env) {
@@ -841,14 +842,17 @@ export async function getKeychronAnalogCurve(): Promise<number[]> {
 /** Set Analog Matrix joystick response curve. */
 export async function setKeychronAnalogCurve(curvePoints: number[]): Promise<boolean> {
   if (process.env.DEBUG_KEYCHRON_ANALOG || process.env.DEBUG_KEYCHRON_ALL) return true
-  if (curvePoints.length !== 8) return false
+  // The firmware checks the X order of the curve it already has, not the
+  // new one: a curve out of order would make it refuse every later write.
+  if (!isCurveOrdered(curvePoints)) return false
   const packet = cmd(KC_ANALOG_MATRIX, AMC_SET_CURVE)
   for (let i = 0; i < 8; i++) {
     packet[i + 2] = curvePoints[i] ?? 0
   }
   const resp = await sendReceive(packet)
-  return resp[0] === KC_ANALOG_MATRIX && resp[1] === AMC_SET_CURVE
+  return resp[0] === KC_ANALOG_MATRIX && resp[1] === AMC_SET_CURVE && resp[2] === KC_SUCCESS
 }
+
 
 /** Get Game Controller Mode for Analog. */
 export async function getKeychronAnalogGameControllerMode(): Promise<number> {
@@ -1040,10 +1044,8 @@ export async function setKeychronAnalogProfileName(
 ): Promise<boolean> {
   if (process.env.DEBUG_KEYCHRON_ANALOG) return true
 
-  // Standard limit is 30 bytes for the name
-  const MAX_LEN = 30
-  const nameBytes = new TextEncoder().encode(name)
-  const actualLen = Math.min(nameBytes.length, MAX_LEN)
+  const nameBytes = truncateUtf8(name, PROFILE_NAME_MAX_BYTES)
+  const actualLen = nameBytes.length
   const pkt = new Uint8Array(MSG_LEN)
   pkt[0] = KC_ANALOG_MATRIX
   pkt[1] = AMC_SET_PROFILE_NAME
@@ -1323,8 +1325,12 @@ export async function getKeychronAnalogProfileNameStr(
   socdCount: number,
 ): Promise<string> {
   const nameOffset = 4 + rows * cols * 4 + okmcCount * 19 + socdCount * 3
-  const nameData = await getKeychronAnalogProfileRaw(profile, nameOffset, 30)
+  // One read returns at most 26 bytes; names are up to 28
+  const nameData = await getKeychronAnalogProfileRaw(profile, nameOffset, 26)
   if (!nameData || nameData.length === 0) return ''
+  if (nameData.length === 26 && !nameData.includes(0)) {
+    nameData.push(...(await getKeychronAnalogProfileRaw(profile, nameOffset + 26, PROFILE_NAME_MAX_BYTES - 26)))
+  }
 
   const bytes = new Uint8Array(nameData)
   let nullIdx = bytes.indexOf(0)

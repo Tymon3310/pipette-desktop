@@ -88,6 +88,7 @@ export function AppModals({
   showKeychronSocdModal,
   setShowKeychronSocdModal,
   keychronAnalogData,
+  setKeychronAnalogData,
 }: Props) {
   const { t } = useTranslation()
   const api = window.vialAPI
@@ -346,6 +347,7 @@ export function AppModals({
             defaultLayer={keyboard.keychron?.defaultLayer ?? 0}
             layoutOptions={decodedLayoutOptions}
             skipCalibrationKeys={skipCalibrationKeys}
+            onAnalogReloaded={setKeychronAnalogData}
           />
         </KeychronModalShell>
       )}

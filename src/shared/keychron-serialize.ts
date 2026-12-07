@@ -9,10 +9,8 @@
 
 import type { KeychronState } from '../shared/types/keychron'
 import { AKM_DKS, AKM_GAMEPAD, AKM_GLOBAL, AKM_TOGGLE } from './constants/keychron'
+import { MAX_ACTUATION } from './keychron-analog-limits'
 import { okmcActionsFromFile, okmcActionsToFile, packOkmcActions } from './keychron-okmc'
-
-/** The firmware refuses an actuation point above 3.9 mm (profile.c). */
-const MAX_ACTUATION = 39
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -110,7 +108,8 @@ export function serializeKeychronState(
     const analog = state.analog
     const analogData: Record<string, unknown> = {
       current_profile: analog.currentProfile,
-      curve: analog.curve,
+      // vial-gui's shape: 4 [x, y] points
+      curve: [0, 2, 4, 6].map((i) => [analog.curve[i] ?? 0, analog.curve[i + 1] ?? 0]),
       game_controller_mode: analog.gameControllerMode,
       profiles: analog.profiles.map((p) => {
         // Key configs — vial-gui uses "r,c" keys and snake_case values
@@ -507,9 +506,11 @@ export async function restoreKeychronSettings(
     }
 
     // Global analog settings
-    const curve = analog.curve as number[] | undefined
-    if (curve && curve.length >= 4) {
-      await api.keychronAnalogSetCurve(curve)
+    // 4 [x, y] points (vial-gui) or 8 flat numbers (older Pipette files)
+    const rawCurve = analog.curve as unknown
+    const curve = Array.isArray(rawCurve) ? (rawCurve.flat() as unknown[]).slice(0, 8) : []
+    if (curve.length === 8 && curve.every((v) => typeof v === 'number')) {
+      await checked(api.keychronAnalogSetCurve(curve as number[]), 'the curve')
     }
     if (analog.game_controller_mode !== undefined) {
       await api.keychronAnalogSetGameControllerMode(analog.game_controller_mode as number)

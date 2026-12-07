@@ -29,6 +29,8 @@ import {
   SOCD_TYPE_NAMES,
 } from '../../../shared/constants/keychron'
 import { VIALRGB_EFFECTS } from '../../../shared/constants/lighting'
+import { isCurveOrdered, MAX_ACTUATION, PROFILE_NAME_MAX_BYTES } from '../../../shared/keychron-analog-limits'
+import { travelRowMask } from '../../../shared/keychron-analog-keys'
 import { serializeKeychronState } from '../../../shared/keychron-serialize'
 import type {
   AnalogKeyConfig,
@@ -45,7 +47,7 @@ import { runApprovedWrite } from '../run-approved-write'
 import { asArgs, optionalBool, optionalInt, optionalString, type Args } from './args'
 import { requireWriter, type McpKeyboardActions, type McpToolContext } from './context'
 import { parseKeycode } from './keycode-ids'
-import { EFFECT_MIXED_RGB, EFFECT_PER_KEY_RGB, ledPositions, mm, rateOptions, readAnalog, snapKeyId, stickFreeTravelKeys, stickKeysOf } from './keychron'
+import { EFFECT_MIXED_RGB, EFFECT_PER_KEY_RGB, ledPositions, mm, rateOptions, readAnalog, snapKeyId, allTravelKeys, stickKeysOf } from './keychron'
 import { LIGHTING_KEYS } from './lighting-write'
 
 /** Tells App that an MCP write changed Keychron values an open Keychron
@@ -63,13 +65,11 @@ export const IDLE_TIME_RANGE = [60, 7200] as const
 /** Mixed RGB effect duration in ms. */
 export const MAX_MIXED_TIME_MS = 60000
 /** The longest analog profile name the firmware stores, in bytes. */
-export const MAX_PROFILE_NAME_BYTES = 30
-/** Analog travel in 0.1 mm units, as the HE editor offers it. */
-const TRAVEL_RANGE = [1, 40] as const
+export const MAX_PROFILE_NAME_BYTES = PROFILE_NAME_MAX_BYTES
+const TRAVEL_RANGE = [1, 40] as const // 0.1 mm units; actuation stops at MAX_ACTUATION
 /** A per-key travel write packs 3 bytes of column mask per row after an
  *  8-byte header into a 32-byte report: rows 0 to 7, columns 0 to 23. */
-const TRAVEL_MASK_ROWS = 8
-const TRAVEL_MASK_COLS = 24
+const [TRAVEL_MASK_ROWS, TRAVEL_MASK_COLS] = [8, 24]
 
 type Section = { title: McpSectionTitle; changes: McpValueChange[] }
 
@@ -540,6 +540,8 @@ interface Travel {
   rls: number
   /** "row,col" of the keys, or null for every key. */
   keys: string[] | null
+  /** Also the profile-wide setting (every key, no stick keys) */
+  entire?: boolean
 }
 
 interface AnalogTarget {
@@ -553,10 +555,10 @@ interface AnalogTarget {
 }
 
 /** `name` in millimetres as 0.1 mm units within the HE editor's range. */
-function travelUnits(args: Args, name: string): number | undefined {
+function travelUnits(args: Args, name: string, max: number = TRAVEL_RANGE[1]): number | undefined {
   const value = args[name]
   if (value === undefined || value === null) return undefined
-  const [min, max] = TRAVEL_RANGE
+  const min = TRAVEL_RANGE[0]
   const units = typeof value === 'number' ? Math.round(value * 10) : NaN
   if (!Number.isFinite(units) || Math.abs(units - (value as number) * 10) > 1e-6 || units < min || units > max) {
     throw new Error(`${name} must be from ${min / 10} to ${max / 10} mm in steps of 0.1`)
@@ -594,7 +596,7 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
     const modeName = optionalString(travel, 'travel.mode')
     if (modeName === undefined || !Object.hasOwn(TRAVEL_MODES, modeName)) throw new Error('travel.mode must be global, regular or rapid')
     const mode = TRAVEL_MODES[modeName]
-    const act = need(travelUnits(travel, 'travel.actuation_mm'), 'travel.actuation_mm')
+    const act = need(travelUnits(travel, 'travel.actuation_mm', MAX_ACTUATION), 'travel.actuation_mm')
     const sens = travelUnits(travel, 'travel.press_sensitivity_mm')
     const rls = travelUnits(travel, 'travel.release_sensitivity_mm')
     if (mode === AKM_RAPID && (sens === undefined || rls === undefined)) {
@@ -614,9 +616,11 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
       })
     } else if (mode === AKM_GLOBAL) {
       throw new Error('travel.mode global puts listed keys back to the profile setting: give travel.keys')
-    } else if (stickKeysOf(state).size > 0) keys = stickFreeTravelKeys(state, TRAVEL_MASK_ROWS, TRAVEL_MASK_COLS)
+    }
     // Defaults as the HE editor starts with (0.3 mm); unused outside rapid trigger.
     target.travel = { mode, act, sens: sens ?? 3, rls: rls ?? 3, keys: keys ? [...new Set(keys)] : null }
+    // Every key: also one by one (the profile-wide write skips keys with own values)
+    if (!keys) target.travel = { ...target.travel, keys: allTravelKeys(state, TRAVEL_MASK_ROWS, TRAVEL_MASK_COLS), entire: stickKeysOf(state).size === 0 }
     given = true
   }
   const socd = list(args, 'socd', 64)
@@ -647,6 +651,7 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
     if (!Array.isArray(curve) || curve.length !== length || curve.some((v) => typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 255)) {
       throw new Error(`curve must be ${length} integers from 0 to 255 (see get_keychron_analog)`)
     }
+    if (!isCurveOrdered(curve as number[])) throw new Error('curve points must be in travel order (x0 <= x1 <= x2 <= x3)')
     target.curve = curve as number[]
     given = true
   }
@@ -667,6 +672,7 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
 
 function travelText(cfg: Pick<AnalogKeyConfig, 'mode' | 'actuationPoint' | 'sensitivity' | 'releaseSensitivity'>): string {
   const mode = AKM_MODE_NAMES[cfg.mode] ?? String(cfg.mode)
+  if (cfg.mode === AKM_GLOBAL) return `${mode} (profile setting)`
   return cfg.mode === AKM_RAPID
     ? `${mode} ${mm(cfg.actuationPoint)} / ${mm(cfg.sensitivity)} / ${mm(cfg.releaseSensitivity)}`
     : `${mode} ${mm(cfg.actuationPoint)}`
@@ -725,17 +731,11 @@ async function writeAnalog(t: AnalogTarget, rows: number): Promise<void> {
     profileChanged = true
   }
   if (t.travel) {
-    const { mode, act, sens, rls, keys } = t.travel
-    if (keys) {
-      const rowMask = new Array<number>(Math.min(rows, TRAVEL_MASK_ROWS)).fill(0)
-      for (const pos of keys) {
-        const [r, c] = pos.split(',').map(Number)
-        rowMask[r] |= 1 << c
-      }
-      await expectOk(api.keychronAnalogSetTravel(profile, mode, act, sens, rls, false, rowMask), 'the key travel')
-    } else {
-      await expectOk(api.keychronAnalogSetTravel(profile, mode, act, sens, rls, true), 'the key travel')
-    }
+    // Global mode sends 0s: the keys then take the profile's values.
+    const [mode, act, sens, rls] = t.travel.mode === AKM_GLOBAL ? [0, 0, 0, 0] : [t.travel.mode, t.travel.act, t.travel.sens, t.travel.rls]
+    if (t.travel.entire) await expectOk(api.keychronAnalogSetTravel(profile, mode, act, sens, rls, true), 'the profile travel')
+    const rowMask = travelRowMask(t.travel.keys ?? [], Math.min(rows, TRAVEL_MASK_ROWS))
+    await expectOk(api.keychronAnalogSetTravel(profile, mode, act, sens, rls, false, rowMask), 'the key travel')
     profileChanged = true
   }
   for (const [index, s] of t.socd) {

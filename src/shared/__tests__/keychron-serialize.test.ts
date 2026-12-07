@@ -306,6 +306,19 @@ describe('restoreKeychronSettings', () => {
     expect(api.keychronAnalogSetAdvanceModeClear).toHaveBeenCalledWith(0, 1, 1)
   })
 
+  it('reads the curve as vial-gui [x, y] points or 8 flat numbers', async () => {
+    const state = emptyKeychronState()
+    state.hasAnalog = true
+    const setCurve = vi.fn(async () => true)
+    const api = {
+      keychronAnalogSetCurve: setCurve,
+      keychronAnalogGetProfilesInfo: vi.fn(async () => ({ profileCount: 0, socdCount: 0 })),
+    } as unknown as Parameters<typeof restoreKeychronSettings>[2]
+    await restoreKeychronSettings({ analog: { curve: [[0, 0], [85, 90], [170, 160], [255, 255]] } }, state, api, 1, 1)
+    await restoreKeychronSettings({ analog: { curve: [0, 0, 85, 90, 170, 160, 255, 255] } }, state, api, 1, 1)
+    expect(setCurve.mock.calls).toEqual([[[0, 0, 85, 90, 170, 160, 255, 255]], [[0, 0, 85, 90, 170, 160, 255, 255]]])
+  })
+
   it('never sends a profile-wide write with the global mode (the firmware refuses it)', async () => {
     const state = emptyKeychronState()
     state.hasAnalog = true

@@ -688,6 +688,15 @@ describe('Keychron Protocol — Analog Matrix', () => {
       expect(pkt[4]).toBe(25)
       expect(result).toBe(true)
     })
+
+    it('reports a refused curve (status byte) and never sends one out of x order', async () => {
+      mockSendReceive.mockResolvedValueOnce(resp(0xa9, 0x21, 0x01))
+      expect(await setKeychronAnalogCurve([0, 0, 25, 30, 50, 60, 100, 100])).toBe(false)
+      mockSendReceive.mockClear()
+      // The firmware checks the order of the curve it has, so a bad one would lock it
+      expect(await setKeychronAnalogCurve([0, 0, 60, 30, 50, 60, 100, 100])).toBe(false)
+      expect(mockSendReceive).not.toHaveBeenCalled()
+    })
   })
 
   describe('setKeychronAnalogProfile', () => {
@@ -844,6 +853,13 @@ describe('Keychron Protocol — Analog Matrix', () => {
       expect(pkt[4]).toBe(0x47) // G
       expect(pkt[5]).toBe(0x61) // a
       expect(result).toBe(true)
+    })
+
+    it('cuts names to the 28 bytes the firmware accepts, on a character boundary', async () => {
+      mockSendReceive.mockResolvedValueOnce(resp(0xa9, 0x13, 0x00))
+      await setKeychronAnalogProfileName(0, 'a'.repeat(27) + 'é')
+      const pkt = sentPacket()
+      expect(pkt[3]).toBe(27) // the 2-byte é would make 29
     })
   })
 

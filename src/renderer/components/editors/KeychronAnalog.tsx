@@ -23,6 +23,7 @@ import {
   CALIB_FULL_TRAVEL_MANUAL,
   CALIB_SAVE_AND_EXIT,
   AKM_DKS,
+  AKM_GLOBAL,
   OKMC_ACTION_NAMES,
   OKMC_ACTION_NONE,
   SOCD_TYPE_NAMES,
@@ -33,6 +34,7 @@ import { Tooltip } from '../ui/Tooltip'
 import { BTN_SECONDARY } from '../../constants/ui-tokens'
 import { filterVisibleKeys, repositionLayoutKeys } from '../../../shared/kle/filter-keys'
 import { packOkmcActions } from '../../../shared/keychron-okmc'
+import { isCurveOrdered, MAX_ACTUATION, PROFILE_NAME_MAX_BYTES } from '../../../shared/keychron-analog-limits'
 import {
   allKeysCalibrated,
   allocateDksSlots,
@@ -61,7 +63,10 @@ interface Props {
   layoutOptions?: Map<number, number>
   /** "row,col" of the definition's skipCalibrationKeys */
   skipCalibrationKeys?: ReadonlySet<string>
+  /** Called with the analog state the editor re-read (profile reset) */
+  onAnalogReloaded?: (analog: KeychronAnalogState) => void
 }
+
 
 const NO_LAYOUT_OPTIONS = new Map<number, number>()
 const NO_SKIP_KEYS: ReadonlySet<string> = new Set()
@@ -77,6 +82,7 @@ export function KeychronAnalog({
   defaultLayer: defaultLayerProp,
   layoutOptions = NO_LAYOUT_OPTIONS,
   skipCalibrationKeys = NO_SKIP_KEYS,
+  onAnalogReloaded,
 }: Props) {
   const { t } = useTranslation()
   const api = window.vialAPI
@@ -123,11 +129,17 @@ export function KeychronAnalog({
 
   // DKS (OKMC) state
   const [dksError, setDksError] = useState<string | null>(null)
-  // Advance-mode changes written since the profile was read ("row,col" ->
-  // mode/data), so slot allocation sees them without a reload.
-  const [advOverrides, setAdvOverrides] = useState<
-    Map<string, Pick<AnalogKeyConfig, 'advMode' | 'advModeData'>>
-  >(new Map())
+  // Key settings written since the profile was read ("row,col" -> the
+  // fields written), so slot allocation and Key Info see them without a
+  // reload.
+  const [keyOverrides, setKeyOverrides] = useState<Map<string, Partial<AnalogKeyConfig>>>(new Map())
+  const overrideKeys = useCallback((positions: Iterable<string>, fields: Partial<AnalogKeyConfig>) => {
+    setKeyOverrides((prev) => {
+      const next = new Map(prev)
+      for (const pos of positions) next.set(pos, { ...next.get(pos), ...fields })
+      return next
+    })
+  }, [])
   const [activeDksSlot, setActiveDksSlot] = useState(0)
   const [dksConfigsState, setDksConfigsState] = useState<OKMCSlotConfig[]>(
     analog.profiles[currentProfile]?.okmcConfigs ?? [],
@@ -194,18 +206,30 @@ export function KeychronAnalog({
 
     setSocdPairsState(profile.socdPairs)
     setDksConfigsState(profile.okmcConfigs)
-    setAdvOverrides(new Map())
+    setKeyOverrides(new Map())
     setDksError(null)
   }, [currentProfile, analog.profiles])
 
-  // The current profile's advance modes with the writes made since it was read
+  // A new analog state (reopened editor, reload, MCP write): take its
+  // active profile, names, curve and game controller mode.
+  useEffect(() => {
+    setCurrentProfile(analog.currentProfile)
+    setProfileNames(analog.profiles.map((p, i) => p.name || `Profile ${i + 1}`))
+    setGcMode(analog.gameControllerMode)
+    if (analog.curve && analog.curve.length === 8) setCurve(analog.curve)
+  }, [analog])
+
+  // The current profile's key configs with the writes made since it was read
   const advKeyConfigs = useMemo(() => {
-    const merged = new Map<string, Pick<AnalogKeyConfig, 'advMode' | 'advModeData'>>(
-      analog.profiles[currentProfile]?.keyConfigs ?? [],
-    )
-    for (const [pos, adv] of advOverrides) merged.set(pos, adv)
+    const merged = new Map<string, AnalogKeyConfig>(analog.profiles[currentProfile]?.keyConfigs ?? [])
+    for (const [pos, fields] of keyOverrides) {
+      const base = merged.get(pos) ?? {
+        mode: AKM_GLOBAL, actuationPoint: 0, sensitivity: 0, releaseSensitivity: 0, advMode: 0, advModeData: 0,
+      }
+      merged.set(pos, { ...base, ...fields })
+    }
     return merged
-  }, [analog.profiles, currentProfile, advOverrides])
+  }, [analog.profiles, currentProfile, keyOverrides])
   const dksOwners = useMemo(
     () => dksSlotOwners(advKeyConfigs, analog.okmcCount),
     [advKeyConfigs, analog.okmcCount],
@@ -282,86 +306,85 @@ export function KeychronAnalog({
           next[currentProfile] = trimmed
           return next
         })
+        // The name only reaches EEPROM with the profile
+        scheduleSave()
       }
     }
     setEditingName(false)
-  }, [api, currentProfile, nameInput])
+  }, [api, currentProfile, nameInput, scheduleSave])
 
   // Reset profile
   const handleReset = useCallback(async () => {
     const ok = await api.keychronAnalogResetProfile(currentProfile)
     if (ok) {
-      // Reload the analog state
+      // Reload the analog state, so the editor shows the reset values
       try {
-        await api.keychronAnalogReload(rows, cols)
+        const reloaded = await api.keychronAnalogReload(rows, cols)
+        if (reloaded) onAnalogReloaded?.(reloaded as KeychronAnalogState)
       } catch {
         // ignore
       }
     }
-  }, [api, currentProfile, rows, cols])
+  }, [api, currentProfile, rows, cols, onAnalogReloaded])
 
-  // Apply global travel settings
+  // A travel write. Global mode sends 0s: the keys then take the profile's
+  // global values (update_key_config).
+  const writeTravel = useCallback(
+    (entire: boolean, rowMask?: number[]) => {
+      const values: [number, number, number, number] =
+        globalMode === AKM_GLOBAL ? [AKM_GLOBAL, 0, 0, 0] : [globalMode, globalActPt, globalSens, globalRlsSens]
+      return entire
+        ? api.keychronAnalogSetTravel(currentProfile, ...values, true)
+        : api.keychronAnalogSetTravel(currentProfile, ...values, false, rowMask)
+    },
+    [api, currentProfile, globalMode, globalActPt, globalSens, globalRlsSens],
+  )
+  const travelFields = useCallback(
+    (): Partial<AnalogKeyConfig> =>
+      globalMode === AKM_GLOBAL
+        ? { mode: AKM_GLOBAL, actuationPoint: 0, sensitivity: 0, releaseSensitivity: 0 }
+        : { mode: globalMode, actuationPoint: globalActPt, sensitivity: globalSens, releaseSensitivity: globalRlsSens },
+    [globalMode, globalActPt, globalSens, globalRlsSens],
+  )
+
+  // Apply to all keys: the profile-wide setting only reaches keys without
+  // values of their own, so every key is written too (as the Launcher
+  // does). The profile-wide write is skipped for the global mode (the
+  // firmware refuses it) and when five-way stick keys must be left alone.
   const handleApplyGlobal = useCallback(async () => {
-    // With five-way stick keys the Launcher writes every other key instead
-    // of the profile-wide setting, which would also reach the stick.
-    const ok =
-      stickKeys.size > 0
-        ? await api.keychronAnalogSetTravel(
-            currentProfile,
-            globalMode,
-            globalActPt,
-            globalSens,
-            globalRlsSens,
-            false,
-            travelRowMask(analogPositions, rows),
-          )
-        : await api.keychronAnalogSetTravel(
-            currentProfile,
-            globalMode,
-            globalActPt,
-            globalSens,
-            globalRlsSens,
-            true, // 'entire' = apply to all keys
-          )
-    if (ok) scheduleSave()
-  }, [
-    api,
-    currentProfile,
-    globalMode,
-    globalActPt,
-    globalSens,
-    globalRlsSens,
-    scheduleSave,
-    stickKeys,
-    analogPositions,
-    rows,
-  ])
+    let ok = true
+    if (globalMode !== AKM_GLOBAL && stickKeys.size === 0) ok = await writeTravel(true)
+    if (ok) ok = await writeTravel(false, travelRowMask(analogPositions, rows))
+    if (ok) {
+      overrideKeys(analogPositions, travelFields())
+      scheduleSave()
+    }
+  }, [globalMode, stickKeys, writeTravel, analogPositions, rows, overrideKeys, travelFields, scheduleSave])
 
-  // Apply to selected keys only
+  // Apply to selected keys only. A DKS / gamepad / toggle key ignores its
+  // basic mode, so choosing a travel for it clears its advance mode first.
   const handleApplySelected = useCallback(async () => {
     const targets = [...selectedKeys].filter((pos) => !stickKeys.has(pos))
     if (targets.length === 0) return
-    const rowMask = travelRowMask(targets, rows)
-
-    const ok = await api.keychronAnalogSetTravel(
-      currentProfile,
-      globalMode,
-      globalActPt,
-      globalSens,
-      globalRlsSens,
-      false,
-      rowMask,
-    )
-    if (ok) scheduleSave()
+    const cleared: string[] = []
+    for (const pos of targets) {
+      if (!advKeyConfigs.get(pos)?.advMode) continue
+      const [r, c] = pos.split(',').map(Number)
+      if (await api.keychronAnalogSetAdvanceModeClear(currentProfile, r, c)) cleared.push(pos)
+    }
+    if (cleared.length > 0) overrideKeys(cleared, { advMode: 0, advModeData: 0 })
+    const ok = await writeTravel(false, travelRowMask(targets, rows))
+    if (ok) overrideKeys(targets, travelFields())
+    if (ok || cleared.length > 0) scheduleSave()
   }, [
     api,
     currentProfile,
-    globalMode,
-    globalActPt,
-    globalSens,
-    globalRlsSens,
     selectedKeys,
     stickKeys,
+    advKeyConfigs,
+    writeTravel,
+    travelFields,
+    overrideKeys,
     rows,
     scheduleSave,
   ])
@@ -515,9 +538,9 @@ export function KeychronAnalog({
     }
 
     if (written.size > 0) {
-      setAdvOverrides((prev) => {
+      setKeyOverrides((prev) => {
         const next = new Map(prev)
-        for (const [pos, slot] of written) next.set(pos, { advMode: AKM_DKS, advModeData: slot })
+        for (const [pos, slot] of written) next.set(pos, { ...next.get(pos), advMode: AKM_DKS, advModeData: slot })
         return next
       })
       setDksConfigsState((prev) => {
@@ -562,7 +585,11 @@ export function KeychronAnalog({
     })
   }, [])
 
+  const curveOrdered = isCurveOrdered(curve)
   const handleApplyCurve = useCallback(async () => {
+    // The firmware validates the curve it already has, so an out-of-order
+    // curve would lock every later curve write.
+    if (!isCurveOrdered(curve)) return
     const ok = await api.keychronAnalogSetCurve(curve)
     if (ok) {
       scheduleSave()
@@ -609,6 +636,17 @@ export function KeychronAnalog({
   const handleCancelCalib = handleFinishCalib
 
   useEffect(() => clearCalibFinishTimer, [clearCalibFinishTimer])
+
+  // Closing the editor mid-run: leave calibration (saving what was
+  // measured), or the keyboard stays in it.
+  const calibratingRef = useRef(false)
+  calibratingRef.current = calibrating
+  useEffect(
+    () => () => {
+      if (calibratingRef.current) void api.keychronAnalogStartCalibration(CALIB_SAVE_AND_EXIT)
+    },
+    [api],
+  )
 
   // Poll calibration state and realtime travel during calibration.
   useEffect(() => {
@@ -714,7 +752,7 @@ export function KeychronAnalog({
                 if (e.key === 'Escape') setEditingName(false)
               }}
               autoFocus
-              maxLength={30}
+              maxLength={PROFILE_NAME_MAX_BYTES}
             />
             <button
               className="rounded border border-edge px-2 py-0.5 text-xs hover:bg-surface-dim"
@@ -830,8 +868,9 @@ export function KeychronAnalog({
                 <input
                   type="range"
                   min={1}
-                  max={40}
+                  max={MAX_ACTUATION}
                   step={1}
+                  disabled={globalMode === AKM_GLOBAL}
                   value={globalActPt}
                   onChange={(e) => setGlobalActPt(Number(e.target.value))}
                   className="flex-1"
@@ -906,13 +945,10 @@ export function KeychronAnalog({
           {/* Selected key info */}
           {selectedKeys.size === 1 &&
             (() => {
-              const profile = analog.profiles[currentProfile]
-              if (!profile) return null
               const [id] = [...selectedKeys]
-              const cfg = profile.keyConfigs.get(id!) as
-                | (AnalogKeyConfig & { advMode?: number; advModeData?: number })
-                | undefined
+              const cfg = advKeyConfigs.get(id!)
               if (!cfg) return null
+              const mmText = (v: number) => (v === 0 ? t('keychron.analog.profileValue', 'profile') : `${(v / 10).toFixed(1)}mm`)
               return (
                 <div className="rounded-lg border border-edge bg-surface p-4">
                   <h4 className="mb-2 text-sm font-medium">
@@ -921,21 +957,21 @@ export function KeychronAnalog({
                   <div className="grid grid-cols-4 gap-2 text-xs text-content-secondary">
                     <div>
                       Mode:{' '}
-                      <span className="text-content">{AKM_MODE_NAMES[cfg.mode] ?? cfg.mode}</span>
+                      <span className="text-content">
+                        {AKM_MODE_NAMES[cfg.advMode || cfg.mode] ?? cfg.mode}
+                      </span>
                     </div>
                     <div>
                       Act:{' '}
-                      <span className="text-content">{(cfg.actuationPoint / 10).toFixed(1)}mm</span>
+                      <span className="text-content">{mmText(cfg.actuationPoint)}</span>
                     </div>
                     <div>
                       Sens:{' '}
-                      <span className="text-content">{(cfg.sensitivity / 10).toFixed(1)}mm</span>
+                      <span className="text-content">{mmText(cfg.sensitivity)}</span>
                     </div>
                     <div>
                       Rls:{' '}
-                      <span className="text-content">
-                        {(cfg.releaseSensitivity / 10).toFixed(1)}mm
-                      </span>
+                      <span className="text-content">{mmText(cfg.releaseSensitivity)}</span>
                     </div>
                   </div>
                 </div>
@@ -1127,13 +1163,7 @@ export function KeychronAnalog({
                           else allOk = false
                         }
                       }
-                      if (cleared.length > 0) {
-                        setAdvOverrides((prev) => {
-                          const next = new Map(prev)
-                          for (const pos of cleared) next.set(pos, { advMode: 0, advModeData: 0 })
-                          return next
-                        })
-                      }
+                      if (cleared.length > 0) overrideKeys(cleared, { advMode: 0, advModeData: 0 })
                       if (allOk) scheduleSave()
                     }}
                     disabled={selectedKeys.size === 0}
@@ -1362,6 +1392,7 @@ export function KeychronAnalog({
             <button
               className="mt-2 self-start rounded border border-edge bg-surface-dim px-3 py-1.5 text-sm font-medium hover:bg-surface-elevated transition-colors"
               onClick={handleApplyCurve}
+              disabled={!curveOrdered}
             >
               {t('keychron.analog.applyCurve', 'Apply Curve')}
             </button>

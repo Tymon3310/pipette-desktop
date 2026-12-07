@@ -205,16 +205,13 @@ describe('KeychronAnalog', () => {
     const applyAllBtn = screen.getByRole('button', { name: 'Apply to All Keys' })
     fireEvent.click(applyAllBtn)
 
+    // Key 0,0 follows the profile (Global): every key is set back to the
+    // profile values (0s); no profile-wide write, the firmware refuses
+    // it with the global mode.
     await waitFor(() => {
-      expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(
-        0, // currentProfile
-        0, // globalMode
-        20, // globalActPt
-        3, // globalSens
-        3, // globalRlsSens
-        true, // entire
-      )
+      expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 0, 0, 0, false, [0b11])
     })
+    expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledTimes(1)
   })
   describe('five-way stick, DKS slots and calibration (Launcher 2026-12 rules)', () => {
     // 0,0 and 0,1 are analog keys; 0,2 is a five-way stick with directions on row 1.
@@ -252,7 +249,7 @@ describe('KeychronAnalog', () => {
       renderWith(mockAnalogState)
       fireEvent.click(screen.getByRole('button', { name: 'Apply to All Keys' }))
       await waitFor(() => {
-        expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 20, 3, 3, false, [0b011, 0])
+        expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 0, 0, 0, false, [0b011, 0])
       })
     })
 
@@ -328,5 +325,57 @@ describe('KeychronAnalog', () => {
         expect(start).not.toHaveBeenCalledWith(4)
       })
     })
+  })
+  it('applies a real mode to every key and the profile, and clears advance modes on Apply to Selected', async () => {
+    const analog: KeychronAnalogState = {
+      ...mockAnalogState,
+      profiles: [
+        {
+          ...mockAnalogState.profiles[0],
+          keyConfigs: new Map([
+            ['0,0', { mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 0, advModeData: 0 }],
+            ['0,1', { mode: 1, actuationPoint: 15, sensitivity: 3, releaseSensitivity: 3, advMode: 5, advModeData: 0 }],
+          ]),
+        },
+        ...mockAnalogState.profiles.slice(1),
+      ],
+    }
+    render(<KeychronAnalog analog={analog} keys={mockKeys} rows={1} cols={2} keymap={mockKeymap} defaultLayer={0} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to All Keys' }))
+    await waitFor(() => {
+      expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 20, 3, 3, true)
+      expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 20, 3, 3, false, [0b11])
+    })
+    // The actuation slider stops at 3.9 mm (the firmware refuses 4.0)
+    expect(screen.getAllByRole('slider')[0]).toHaveAttribute('max', '39')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Select All' }))
+    fireEvent.click(screen.getByRole('button', { name: /Apply to Selected/ }))
+    await waitFor(() => {
+      // 0,1 is a Toggle key (AKM_TOGGLE): its advance mode would override the travel
+      expect(window.vialAPI.keychronAnalogSetAdvanceModeClear).toHaveBeenCalledWith(0, 0, 1)
+    })
+    expect(window.vialAPI.keychronAnalogSetAdvanceModeClear).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses to apply a curve whose points are out of travel order', () => {
+    const analog = { ...mockAnalogState, curve: [0, 0, 170, 85, 85, 170, 255, 255] }
+    render(<KeychronAnalog analog={analog} keys={mockKeys} rows={1} cols={2} keymap={mockKeymap} defaultLayer={0} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Gamepad' }))
+    const apply = screen.getByRole('button', { name: /Apply Curve/i })
+    expect(apply).toBeDisabled()
+  })
+
+  it('follows a new analog state (reopened editor) instead of the first one', () => {
+    const { rerender } = render(
+      <KeychronAnalog analog={mockAnalogState} keys={mockKeys} rows={1} cols={2} keymap={mockKeymap} defaultLayer={0} />,
+    )
+    const renamed = {
+      ...mockAnalogState,
+      currentProfile: 1,
+      profiles: mockAnalogState.profiles.map((p, i) => (i === 1 ? { ...p, name: 'Renamed' } : p)),
+    }
+    rerender(<KeychronAnalog analog={renamed} keys={mockKeys} rows={1} cols={2} keymap={mockKeymap} defaultLayer={0} />)
+    expect(screen.getByRole('button', { name: 'Renamed' })).toHaveClass('bg-accent')
   })
 })

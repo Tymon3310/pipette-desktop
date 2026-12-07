@@ -267,21 +267,23 @@ export function stickKeysOf(state: KeyboardState): Set<string> {
   return stickPositions(state.layout?.keys ?? [])
 }
 
-/** Every key a travel write without travel.keys sets when the layout has
- *  five-way stick keys: the profile-wide setting would reach the stick too,
- *  so the Launcher writes the other keys of the layout one by one. */
-export function stickFreeTravelKeys(state: KeyboardState, maxRows: number, maxCols: number): string[] {
+/** Every key a travel write without travel.keys sets one by one: the keys
+ *  of the selected layout options, five-way stick keys left out. Keys out
+ *  of the per-key mask's reach are left to the profile-wide write, which
+ *  is not possible when stick keys must be left alone. */
+export function allTravelKeys(state: KeyboardState, maxRows: number, maxCols: number): string[] {
   const labels = state.definition?.layouts?.labels
   const options = labels ? decodeLayoutOptions(state.layoutOptions, labels) : new Map<number, number>()
   const keys = analogKeyPositions(filterVisibleKeys(repositionLayoutKeys(state.layout?.keys ?? [], options), options))
-  const outside = keys.find((pos) => {
+  const inReach = (pos: string) => {
     const [r, c] = pos.split(',').map(Number)
-    return r >= maxRows || c >= maxCols
-  })
-  if (outside) {
-    throw new Error(`this layout has five-way stick keys, so every other key is set one by one, but key ${outside} is outside rows 0-${maxRows - 1} / columns 0-${maxCols - 1}`)
+    return r < maxRows && c < maxCols
   }
-  return keys
+  const outside = keys.find((pos) => !inReach(pos))
+  if (outside && stickKeysOf(state).size > 0) {
+    throw new Error(`this layout has five-way stick keys, so every key is set one by one, but key ${outside} is outside rows 0-${maxRows - 1} / columns 0-${maxCols - 1}`)
+  }
+  return keys.filter(inReach)
 }
 
 /** Five-way stick positions (no travel, rapid trigger, DKS or calibration)

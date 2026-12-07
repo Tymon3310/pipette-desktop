@@ -307,20 +307,24 @@ export function App() {
   const keychronSupported = !device.isDummy && keyboard.keychron != null
   const isBridge = device.connectedDevice?.serialNumber?.startsWith('bridge:') ?? false
 
+  // Always read the analog state before opening: a cached copy would show
+  // (and let the editor write against) values from an earlier session.
   const handleOpenKeychronAnalog = useCallback(async () => {
     if (!keyboard.keychron?.hasAnalog) return
-    if (keychronAnalogData) {
+    const result = await window.vialAPI.keychronAnalogReload(keyboard.rows, keyboard.cols) as import('../shared/types/keychron').KeychronAnalogState | null
+    if (result) {
+      setKeychronAnalogData(result)
       setShowKeychronAnalogModal(true)
-      const result = await window.vialAPI.keychronAnalogReload(keyboard.rows, keyboard.cols) as import('../shared/types/keychron').KeychronAnalogState | null
-      if (result) setKeychronAnalogData(result)
-    } else {
-      const result = await window.vialAPI.keychronAnalogReload(keyboard.rows, keyboard.cols) as import('../shared/types/keychron').KeychronAnalogState | null
-      if (result) {
-        setKeychronAnalogData(result)
-        setShowKeychronAnalogModal(true)
-      }
     }
-  }, [keyboard.keychron?.hasAnalog, keyboard.rows, keyboard.cols, keychronAnalogData])
+  }, [keyboard.keychron?.hasAnalog, keyboard.rows, keyboard.cols])
+
+  // A different (or no) keyboard: drop the analog state read from the last one
+  const cd = device.connectedDevice
+  const connectedUid = cd ? `${cd.vendorId}:${cd.productId}:${cd.serialNumber}:${keyboard.uid}` : null
+  useEffect(() => {
+    setKeychronAnalogData(null)
+    setShowKeychronAnalogModal(false)
+  }, [connectedUid])
 
   // An MCP Keychron write (mcp/tools/keychron-write.ts) changed values an
   // open Keychron editor holds its own copy of: close it, so it neither
