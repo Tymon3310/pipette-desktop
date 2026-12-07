@@ -56,6 +56,9 @@ pub const XOR_KEY: u8 = 0x28;
 pub(crate) const BRIDGE_TIMEOUT_MS: i32 = 1000;
 pub(crate) const BRIDGE_RETRY_COUNT: u32 = 8;
 pub(crate) const BRIDGE_RETRY_DELAY_MS: u64 = 150;
+/// Answers to other commands read and dropped per attempt before it is
+/// retried.
+const STALE_ANSWERS_SKIPPED: usize = 4;
 
 /// Presence checks of an open receiver: attempts and the delay between them,
 /// so a wireless hiccup is not taken for a disconnect.
@@ -183,10 +186,27 @@ fn send_raw(inner: &dyn HidHandle, msg: &[u8], sleep: &dyn Fn(Duration)) -> Resu
             last_error = err;
             continue;
         }
-        match read_skipping_notify(inner, &mut buf, BRIDGE_TIMEOUT_MS) {
-            Ok(0) => last_error = HidError::ReadTimeout,
-            Ok(read) => return Ok(pad_report(&buf[report_offset(&buf, read)..read])),
-            Err(err) => last_error = err,
+        // An answer must echo the command (as the Launcher checks): a late
+        // answer to an earlier attempt or command is skipped, not taken for
+        // this one.
+        for _ in 0..STALE_ANSWERS_SKIPPED {
+            match read_skipping_notify(inner, &mut buf, BRIDGE_TIMEOUT_MS) {
+                Ok(0) => {
+                    last_error = HidError::ReadTimeout;
+                    break;
+                }
+                Ok(read) => {
+                    let answer = pad_report(&buf[report_offset(&buf, read)..read]);
+                    if answer[0] == msg[0] {
+                        return Ok(answer);
+                    }
+                    last_error = HidError::ReadTimeout;
+                }
+                Err(err) => {
+                    last_error = err;
+                    break;
+                }
+            }
         }
     }
     Err(last_error)
@@ -384,6 +404,24 @@ mod tests {
             [FR_GET_PROTOCOL_VERSION, FR_GET_STATE, FR_GET_FW_VERSION, FR_CTL_GAMEPAD_RPT_ENABLE]
         );
         assert!(written.iter().all(|p| p.len() == MSG_LEN + 1 && p[0] == HID_REPORT_ID));
+    }
+
+    #[test]
+    fn a_late_answer_to_another_command_is_not_taken_for_this_one() {
+        let mut state = vec![FR_GET_STATE, 3];
+        state.extend([0x34, 0x34, 0x10, 0x0b, 1]);
+        let device = Scripted::with_reads(vec![
+            // The protocol version answers only after a retry...
+            None,
+            Some(report(&[FR_GET_PROTOCOL_VERSION, 3, 0, 0])),
+            // ...and the first attempt's answer arrives late, in the state
+            // request's window.
+            Some(report(&[FR_GET_PROTOCOL_VERSION, 3, 0, 0])),
+            Some(report(&state)),
+            Some(report(&[FR_GET_FW_VERSION, 0])),
+        ]);
+        let session = handshake(device.as_ref(), &|_| {}).unwrap();
+        assert_eq!(session.map(|s| (s.vendor_id, s.product_id)), Some((0x3434, 0x0b10)));
     }
 
     #[test]
