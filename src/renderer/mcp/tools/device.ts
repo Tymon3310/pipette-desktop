@@ -15,6 +15,7 @@ import { buildKeymapSnapshot } from '../../components/analyze/keymap-snapshot-bu
 import { asArgs, optionalInt, round } from './args'
 import { requireKeyboard, type McpToolContext } from './context'
 import { altRepeatKeyView, comboView, keyOverrideView, tapDanceView } from './entry-views'
+import { keychronSummary } from './keychron'
 
 export async function listKeyboards(): Promise<unknown> {
   const keyboards = await window.vialAPI.typingAnalyticsListKeyboards()
@@ -36,6 +37,8 @@ export function getStatus(_args: unknown, context: McpToolContext): unknown {
     matrix: { rows: state.rows, cols: state.cols },
     // `null` while the device has not answered the lock query.
     locked: state.unlockStatusKnown ? !state.unlockStatus.unlocked : null,
+    // This fork's Keychron protocol: null on other keyboards (see get_keychron).
+    keychron: keychronSummary(state.keychron),
   }
 }
 

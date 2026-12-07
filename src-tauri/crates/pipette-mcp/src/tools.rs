@@ -125,6 +125,23 @@ pub const TOOLS: &[ToolDef] = &[
         input_schema: NO_ARGUMENTS,
     },
     ToolDef {
+        name: "get_keychron",
+        description: "The Keychron features of the keyboard shown in Pipette's keymap editor (Keychron's own protocol, beside Vial): firmware version, MCU, the features it reports, and the current debounce (type and ms), NKRO, report rate (USB, and 2.4 GHz on dual-mode boards, with the rates offered), wireless power saving (backlight and idle timeouts in seconds, battery percent) and Snap Click (SOCD) entries (type and two basic keycodes). Returns { supported: false } for a keyboard without the Keychron protocol. Change them with set_keychron_settings.",
+        input_schema: NO_ARGUMENTS,
+    },
+    ToolDef {
+        name: "get_keychron_rgb",
+        description: "The Keychron RGB of the keyboard shown in Pipette's keymap editor: per-key colors (per LED with its row and col, hue/saturation/value 0-255), the per-key effect type, the OS indicator (Num/Caps/Scroll Lock) settings, and the Mixed RGB regions and effect slots. VialRGB mode 48 shows the per-key colors and 49 the Mixed RGB; the other modes, speed and brightness are in get_lighting. Returns { supported: false } or { hasRgb: false } when the keyboard lacks them. Change them with set_keychron_rgb.",
+        input_schema: NO_ARGUMENTS,
+    },
+    ToolDef {
+        name: "get_keychron_analog",
+        description: "The analog (Hall effect) settings of the keyboard shown in Pipette's keymap editor, read from the keyboard: the profiles (names, which is active), the analog curve, the game controller mode, the calibration state, and for one profile (default: the active one) every key's mode (Regular, Rapid Trigger, Dynamic Keystroke, ...), actuation point and rapid trigger press / release sensitivity in mm, with its keycode on the default layer, plus the profile's SOCD pairs. Returns { supported: false } or { hasAnalog: false } when the keyboard lacks them. Change them with set_keychron_analog.",
+        input_schema: object_schema!(
+            r#""profile":{"type":"integer","minimum":0,"description":"The profile to list the keys of. Default: the active profile."}"#
+        ),
+    },
+    ToolDef {
         name: "get_typing_summary",
         description: "Typing totals for a period: keystrokes, active minutes, active days, WPM, backspace percent, sessions (count, total and average minutes) and peaks. Aggregates only: no app names, typing-test runs or raw keystrokes.",
         input_schema: ANALYTICS,
@@ -232,7 +249,7 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "restore_snapshot",
-        description: "Writes a saved snapshot (list_snapshots) or a backup (list_backups) back to the keyboard shown in Pipette's keymap editor: keymap, encoders, tap dance, combos, key overrides, alt repeat keys, macros, layout options and QMK settings. Pipette shows the differences and waits for the user's approval, then asks the user to unlock the keyboard. A backup of the current state is saved first.",
+        description: "Writes a saved snapshot (list_snapshots) or a backup (list_backups) back to the keyboard shown in Pipette's keymap editor: keymap, encoders, tap dance, combos, key overrides, alt repeat keys, macros, layout options, QMK settings and, on a Keychron keyboard, the Keychron settings, RGB and analog profiles the file holds. Pipette shows the differences and waits for the user's approval, then asks the user to unlock the keyboard. A backup of the current state is saved first.",
         input_schema: r#"{"type":"object","properties":{"id":{"type":"string"},"source":{"type":"string","enum":["snapshot","backup"],"description":"Default: snapshot."}},"required":["id"],"additionalProperties":false}"#,
     },
     ToolDef {
@@ -336,6 +353,44 @@ pub const TOOLS: &[ToolDef] = &[
         ),
     },
     ToolDef {
+        name: "set_keychron_settings",
+        description: "Changes Keychron settings of the keyboard shown in Pipette's keymap editor (see get_keychron for what it has and the values offered): debounce {type, time_ms 0-50}, nkro (true/false; not on adaptive NKRO), report_rate (a rate value from get_keychron, the USB rate on dual-mode boards), wireless_report_rate (2.4 GHz, dual-mode boards only), wireless {backlit_time_s 5-3600, idle_time_s 60-7200} and snap_click entries [{index, type, key1, key2}] with basic keycodes (KC_A ... KC_RGUI). Give only what changes. Pipette shows every value before and after and waits for the user's approval; a backup is saved first.",
+        input_schema: object_schema!(
+            r#""debounce":{"type":"object","properties":{"type":{"type":"integer","minimum":0,"maximum":6},"time_ms":{"type":"integer","minimum":0,"maximum":50}},"additionalProperties":false}"#,
+            r#""nkro":{"type":"boolean"}"#,
+            r#""report_rate":{"type":"integer","minimum":0,"maximum":7,"description":"0 8000 Hz, 1 4000, 2 2000, 3 1000, 4 500, 5 250, 6 125; only the rates get_keychron offers."}"#,
+            r#""wireless_report_rate":{"type":"integer","minimum":0,"maximum":7}"#,
+            r#""wireless":{"type":"object","properties":{"backlit_time_s":{"type":"integer","minimum":5,"maximum":3600},"idle_time_s":{"type":"integer","minimum":60,"maximum":7200}},"additionalProperties":false}"#,
+            r#""snap_click":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"index":{"type":"integer","minimum":0},"type":{"type":"integer","minimum":0,"maximum":5,"description":"0 disabled, 1 last key priority, 2 last key (re-activates the held key), 3 key 1 priority, 4 key 2 priority, 5 cancel."},"key1":{"type":"string","description":"A basic QMK id such as KC_A."},"key2":{"type":"string"}},"required":["index"],"additionalProperties":false}}"#,
+        ),
+    },
+    ToolDef {
+        name: "set_keychron_rgb",
+        description: "Changes the Keychron RGB of the keyboard shown in Pipette's keymap editor (see get_keychron_rgb) and saves it on the keyboard: global_mode per_key or mixed (switches VialRGB to the per-key colors or the Mixed RGB; other modes are set_lighting's), per_key_type (the effect over the per-key colors), per_key_colors [{row, col, hue, saturation, value}] or all_keys_color {hue, saturation, value} (0-255 each), os_indicator {disable_num_lock, disable_caps_lock, disable_scroll_lock, hue, saturation, value}, mixed_regions [{row, col, region}] and mixed_effects [{region, slot, effect (a VialRGB effect, 0 off), hue, saturation, speed, time_ms}]. Give only what changes. Pipette lists every value before and after and waits for the user's approval; a backup is saved first.",
+        input_schema: object_schema!(
+            r#""global_mode":{"type":"string","enum":["per_key","mixed"]}"#,
+            r#""per_key_type":{"type":"integer","minimum":0,"maximum":4,"description":"0 solid, 1 breathing, 2 reactive simple, 3 reactive multi wide, 4 reactive splash."}"#,
+            r#""per_key_colors":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","properties":{"row":{"type":"integer","minimum":0},"col":{"type":"integer","minimum":0},"hue":{"type":"integer","minimum":0,"maximum":255},"saturation":{"type":"integer","minimum":0,"maximum":255},"value":{"type":"integer","minimum":0,"maximum":255}},"required":["row","col","hue","saturation","value"],"additionalProperties":false}}"#,
+            r#""all_keys_color":{"type":"object","properties":{"hue":{"type":"integer","minimum":0,"maximum":255},"saturation":{"type":"integer","minimum":0,"maximum":255},"value":{"type":"integer","minimum":0,"maximum":255}},"required":["hue","saturation","value"],"additionalProperties":false}"#,
+            r#""os_indicator":{"type":"object","properties":{"disable_num_lock":{"type":"boolean"},"disable_caps_lock":{"type":"boolean"},"disable_scroll_lock":{"type":"boolean"},"hue":{"type":"integer","minimum":0,"maximum":255},"saturation":{"type":"integer","minimum":0,"maximum":255},"value":{"type":"integer","minimum":0,"maximum":255}},"additionalProperties":false}"#,
+            r#""mixed_regions":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","properties":{"row":{"type":"integer","minimum":0},"col":{"type":"integer","minimum":0},"region":{"type":"integer","minimum":0}},"required":["row","col","region"],"additionalProperties":false}}"#,
+            r#""mixed_effects":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"region":{"type":"integer","minimum":0},"slot":{"type":"integer","minimum":0},"effect":{"type":"integer","minimum":0,"maximum":255},"hue":{"type":"integer","minimum":0,"maximum":255},"saturation":{"type":"integer","minimum":0,"maximum":255},"speed":{"type":"integer","minimum":0,"maximum":255},"time_ms":{"type":"integer","minimum":0,"maximum":60000}},"required":["region","slot"],"additionalProperties":false}}"#,
+        ),
+    },
+    ToolDef {
+        name: "set_keychron_analog",
+        description: "Changes the analog (Hall effect) settings of the keyboard shown in Pipette's keymap editor (see get_keychron_analog) and saves them on the keyboard. On profile (default: the active one): name (up to 30 bytes), travel {mode regular|rapid|global, actuation_mm 0.1-4.0, press_sensitivity_mm and release_sensitivity_mm 0.1-4.0 (needed for rapid trigger), keys [{row, col}] or every key when left out; global puts the listed keys back to the profile setting}, socd pairs [{index, type, key1 {row, col}, key2 {row, col}}]. Also select_profile (make that profile active), curve (the integers get_keychron_analog returns, 0-255) and game_controller {xinput, typing}. Pipette lists every key and value before and after and waits for the user's approval; a backup with the analog profiles is saved first. Calibration and profile resets are left to Pipette's HE editor.",
+        input_schema: object_schema!(
+            r#""profile":{"type":"integer","minimum":0}"#,
+            r#""select_profile":{"type":"boolean"}"#,
+            r#""name":{"type":"string","minLength":1,"maxLength":30}"#,
+            r#""travel":{"type":"object","properties":{"mode":{"type":"string","enum":["regular","rapid","global"]},"actuation_mm":{"type":"number","minimum":0.1,"maximum":4.0},"press_sensitivity_mm":{"type":"number","minimum":0.1,"maximum":4.0},"release_sensitivity_mm":{"type":"number","minimum":0.1,"maximum":4.0},"keys":{"type":"array","minItems":1,"maxItems":512,"items":{"type":"object","properties":{"row":{"type":"integer","minimum":0},"col":{"type":"integer","minimum":0}},"required":["row","col"],"additionalProperties":false}}},"required":["mode","actuation_mm"],"additionalProperties":false}"#,
+            r#""socd":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","properties":{"index":{"type":"integer","minimum":0},"type":{"type":"integer","minimum":0,"maximum":6,"description":"0 disabled, 1 deeper travel, 2 deeper travel (single), 3 last keystroke, 4 key 1 priority, 5 key 2 priority, 6 neutral."},"key1":{"type":"object","properties":{"row":{"type":"integer","minimum":0},"col":{"type":"integer","minimum":0}},"required":["row","col"],"additionalProperties":false},"key2":{"type":"object","properties":{"row":{"type":"integer","minimum":0},"col":{"type":"integer","minimum":0}},"required":["row","col"],"additionalProperties":false}},"required":["index"],"additionalProperties":false}}"#,
+            r#""curve":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"integer","minimum":0,"maximum":255}}"#,
+            r#""game_controller":{"type":"object","properties":{"xinput":{"type":"boolean"},"typing":{"type":"boolean"}},"additionalProperties":false}"#,
+        ),
+    },
+    ToolDef {
         name: "save_practice_text",
         description: "Saves a text for Pipette's typing test (Typing Test > Text), synced like the texts the user imports. No approval is asked. The same limits as an imported file apply: at most 5 MB, and only the first 5000 words are kept. A name another text already has is refused.",
         input_schema: object_schema!(
@@ -405,6 +460,27 @@ mod tests {
         let schema: serde_json::Value =
             serde_json::from_str(find("set_combo").expect("declared").input_schema).unwrap();
         assert_eq!(schema["required"], serde_json::json!(["index", "keys", "output"]));
+    }
+
+    #[test]
+    fn the_keychron_tools_are_declared_and_never_flash() {
+        for name in ["get_keychron", "get_keychron_rgb", "get_keychron_analog"] {
+            assert_eq!(pipette_mcp_wire::tool_kind(name), Some(pipette_mcp_wire::ToolKind::Read), "{name}");
+        }
+        for name in ["set_keychron_settings", "set_keychron_rgb", "set_keychron_analog"] {
+            assert_eq!(pipette_mcp_wire::tool_kind(name), Some(pipette_mcp_wire::ToolKind::Write), "{name}");
+            assert!(find(name).expect("declared").description.contains("approval"), "{name}");
+        }
+        // Nothing that can brick a board: no DFU, bootloader, firmware or
+        // factory reset tool.
+        for tool in TOOLS {
+            for word in ["dfu", "flash", "bootloader", "firmware", "factory", "calibrat"] {
+                assert!(!tool.name.contains(word), "{} looks like a {word} tool", tool.name);
+            }
+        }
+        let analog: serde_json::Value =
+            serde_json::from_str(find("set_keychron_analog").expect("declared").input_schema).unwrap();
+        assert_eq!(analog["properties"]["travel"]["required"], serde_json::json!(["mode", "actuation_mm"]));
     }
 
     #[test]

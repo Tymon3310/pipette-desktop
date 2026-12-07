@@ -50,6 +50,9 @@ export interface McpKeyboardActions {
   setRgblightColor: (hue: number, saturation: number) => Promise<void>
   /** Writes every VialRGB value at once. */
   setVialRGB: (mode: number, speed: number, hue: number, saturation: number, value: number) => Promise<void>
+  /** Reads the Keychron state (settings, snap click, RGB) back from the
+   *  keyboard into useKeyboard's state, after a Keychron write. */
+  refreshKeychron: () => Promise<void>
   /** Shows the unlock dialog. */
   requestUnlock: () => void
   /** Resolves once the keyboard is unlocked; rejects when the dialog is

@@ -11,6 +11,7 @@ import type { KleKey } from '../../../shared/kle/types'
 import type { TypingKeymapSnapshot } from '../../../shared/types/typing-analytics'
 import { buildKeymapSnapshot } from '../../components/analyze/keymap-snapshot-builder'
 import type { McpKeyboard, McpToolContext } from '../tools/context'
+import { emptyKeychronState, type KeychronAnalogState, type KeychronState } from '../../../shared/types/keychron'
 
 export const NOW = Date.parse('2026-06-15T12:00:00')
 export const UID = '0xAABB'
@@ -179,4 +180,104 @@ export function installApi(overrides: Record<string, unknown> = {}): ApiMock {
   })
   Object.defineProperty(window, 'vialAPI', { value: api, configurable: true, writable: true })
   return mocks
+}
+
+/** A Keychron keyboard's state for the 2x2 keyboard: dual report rate,
+ *  wireless, two Snap Click pairs, per-key RGB on four LEDs with Mixed RGB
+ *  (two regions of two slots) and an analog matrix. */
+export function keychronState(): KeychronState {
+  return {
+    ...emptyKeychronState(),
+    protocolVersion: 2,
+    firmwareVersion: 'v1.2.3',
+    mcuInfo: 'STM32F401',
+    hasDebounce: true,
+    debounceType: 0,
+    debounceTime: 5,
+    hasNkro: true,
+    nkroSupported: true,
+    nkroEnabled: false,
+    hasReportRate: true,
+    pollRateVersion: 2,
+    pollRateUsb: 3,
+    pollRateUsbMask: 0b1111000,
+    pollRate24g: 3,
+    pollRate24gMask: 0b0011000,
+    hasWireless: true,
+    wirelessBacklitTime: 30,
+    wirelessIdleTime: 300,
+    batteryLevel: 80,
+    hasSnapClick: true,
+    snapClickCount: 2,
+    snapClickEntries: [{ type: 1, key1: 0x04, key2: 0x07 }, { type: 0, key1: 0, key2: 0 }],
+    hasRgb: true,
+    hasAnalog: true,
+    hasDfu: true,
+    hasDefaultLayer: true,
+    defaultLayer: 0,
+    rgb: {
+      protocolVersion: 1,
+      ledCount: 4,
+      perKeyRGBType: 0,
+      perKeyColors: [[0, 255, 255], [85, 255, 255], [170, 255, 255], [0, 0, 0]],
+      osIndicatorConfig: { availableMask: 7, disableMask: 0, hue: 0, sat: 255, val: 255 },
+      ledMatrix: new Map([['0,0', 0], ['0,1', 1], ['1,0', 2], ['1,1', 3]]),
+      mixedRGBLayers: 2,
+      mixedRGBEffectsPerLayer: 2,
+      mixedRGBRegions: [0, 0, 1, 1],
+      mixedRGBEffects: [
+        [{ effect: 2, hue: 0, sat: 255, speed: 128, time: 5000 }, { effect: 0, hue: 0, sat: 0, speed: 0, time: 0 }],
+        [{ effect: 3, hue: 100, sat: 255, speed: 64, time: 1000 }, { effect: 0, hue: 0, sat: 0, speed: 0, time: 0 }],
+      ],
+    },
+    analog: null,
+  }
+}
+
+/** What keychronAnalogReload answers for the Keychron keyboard above. */
+export function analogState(): KeychronAnalogState {
+  const keyConfigs = () => new Map(['0,0', '0,1', '1,0', '1,1'].map((pos) => [pos, {
+    mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 0, advModeData: 0,
+  }]))
+  return {
+    version: 1,
+    profileCount: 2,
+    currentProfile: 0,
+    profileSize: 512,
+    okmcCount: 1,
+    socdCount: 2,
+    curve: [0, 0, 85, 85, 170, 170, 255, 255],
+    gameControllerMode: 0,
+    profiles: [0, 1].map((p) => ({
+      name: `Profile ${p + 1}`,
+      keyConfigs: keyConfigs(),
+      socdPairs: [{ type: 3, key1Row: 0, key1Col: 0, key2Row: 0, key2Col: 1 }, { type: 0, key1Row: 0, key1Col: 0, key2Row: 0, key2Col: 0 }],
+      okmcConfigs: [{ shallowAct: 15, shallowDeact: 10, deepAct: 30, deepDeact: 25, keycodes: [4, 5, 6, 7], events: [] }],
+    })),
+  }
+}
+
+/** The 2x2 keyboard with the Keychron state above, VialRGB in mode 1. */
+export function keychronKeyboardState(): KeyboardState {
+  return {
+    ...keyboardState(),
+    definition: { ...keyboardState().definition!, lighting: 'vialrgb' },
+    vialRGBVersion: 1,
+    vialRGBSupported: [0, 1, 2, 3],
+    vialRGBMaxBrightness: 255,
+    vialRGBMode: 1,
+    vialRGBSpeed: 10,
+    vialRGBHue: 20,
+    vialRGBSat: 30,
+    vialRGBVal: 40,
+    keychron: keychronState(),
+  }
+}
+
+/** window.vialAPI answers for the Keychron calls. */
+export function keychronAnswers(): Record<string, unknown> {
+  return {
+    keychronAnalogReload: analogState(),
+    keychronAnalogGetCalibrationState: { calibrated: 1, state: 0 },
+  }
 }

@@ -30,6 +30,8 @@ export type McpCaution = 'tappingTerm'
 export type McpSectionTitle =
   | 'layerNames' | 'fingers' | 'encoders' | 'tapDance' | 'combo' | 'keyOverride'
   | 'altRepeatKey' | 'macros' | 'qmkSettings' | 'layoutOptions' | 'layoutKeys' | 'lighting'
+  | 'keychronSettings' | 'keychronSnapClick' | 'keychronRgb' | 'keychronPerKeyColors' | 'keychronMixedRgb'
+  | 'keychronAnalog' | 'keychronAnalogKeys' | 'keychronAnalogSocd' | 'keychron'
 
 /** How a request ended: approved by the user, rejected by them, replaced
  *  by a newer request, dropped with the connected view (the keyboard

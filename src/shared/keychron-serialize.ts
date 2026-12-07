@@ -210,6 +210,9 @@ export interface KeychronRestoreAPI {
   keychronAnalogSetCurve(curvePoints: number[]): Promise<boolean>
   keychronAnalogSetGameControllerMode(mode: number): Promise<boolean>
   keychronAnalogSetProfile(profileIndex: number): Promise<boolean>
+  /** Reads the profile and SOCD counts when `state.analog` was never
+   *  loaded (useKeyboard does not load it; the HE editor does). */
+  keychronAnalogGetProfilesInfo?(): Promise<{ profileCount: number; socdCount: number }>
 }
 
 export async function restoreKeychronSettings(
@@ -357,7 +360,11 @@ export async function restoreKeychronSettings(
   // --- Analog ---
   if (data.analog && state.hasAnalog) {
     const analog = data.analog as Record<string, unknown>
-    const profileCount = state.analog?.profileCount ?? 0
+    // useKeyboard's Keychron state does not hold the analog profiles: ask
+    // the keyboard how many it has, so a file's profiles are restored.
+    const info = state.analog ?? (await api.keychronAnalogGetProfilesInfo?.()) ?? null
+    const profileCount = info?.profileCount ?? 0
+    const socdCount = info?.socdCount ?? 0
     const profiles = (analog.profiles as Array<Record<string, unknown>>) ?? []
 
     for (let p = 0; p < profiles.length && p < profileCount; p++) {
@@ -452,7 +459,6 @@ export async function restoreKeychronSettings(
 
       // Restore SOCD pairs
       const socdPairs = prof.socd_pairs as Array<Record<string, number>> | undefined
-      const socdCount = state.analog?.socdCount ?? 0
       if (socdPairs) {
         for (let i = 0; i < socdPairs.length && i < socdCount; i++) {
           const pair = socdPairs[i]

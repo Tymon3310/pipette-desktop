@@ -17,7 +17,7 @@ import { requireWriter, type McpKeyboardActions, type McpToolContext } from './c
 /** Every lighting value of useKeyboard's state: a request is refused when
  *  any of them changed while it waited, so the values it did not set are
  *  written back as they were read. */
-const LIGHTING_KEYS = [
+export const LIGHTING_KEYS = [
   'backlightBrightness', 'backlightEffect',
   'rgblightBrightness', 'rgblightEffect', 'rgblightEffectSpeed', 'rgblightHue', 'rgblightSat',
   'vialRGBMode', 'vialRGBSpeed', 'vialRGBHue', 'vialRGBSat', 'vialRGBVal',

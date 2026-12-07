@@ -2,6 +2,7 @@
 
 import { FAKE_KEYCHRON_JSON } from './utils/fake-keychron'
 import { useEscapeClose } from './hooks/useEscapeClose'
+import { KEYCHRON_MCP_WRITE_EVENT } from './mcp/tools/keychron-write'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppConfig } from './hooks/useAppConfig'
@@ -320,6 +321,23 @@ export function App() {
       }
     }
   }, [keyboard.keychron?.hasAnalog, keyboard.rows, keyboard.cols, keychronAnalogData])
+
+  // An MCP Keychron write (mcp/tools/keychron-write.ts) changed values an
+  // open Keychron editor holds its own copy of: close it, so it neither
+  // shows nor writes back the old values. Reopening reads them again.
+  useEffect(() => {
+    const onWrite = (event: Event) => {
+      const part = (event as CustomEvent<{ part?: string } | null>).detail?.part
+      if (part === 'settings') setShowKeychronSocdModal(false)
+      if (part === 'rgb') setShowKeychronRgbModal(false)
+      if (part === 'analog') {
+        setShowKeychronAnalogModal(false)
+        setKeychronAnalogData(null)
+      }
+    }
+    window.addEventListener(KEYCHRON_MCP_WRITE_EVENT, onWrite)
+    return () => window.removeEventListener(KEYCHRON_MCP_WRITE_EVENT, onWrite)
+  }, [])
 
   useEscapeClose(() => setShowKeychronModal(false), showKeychronModal)
   useEscapeClose(() => setShowKeychronRgbModal(false), showKeychronRgbModal)

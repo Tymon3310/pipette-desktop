@@ -59,6 +59,24 @@ set_qmk_setting (the Tapping Term setting).\n\
 save_practice_text so I can type it in Pipette's typing test.\n\n\
 {target}\n\n{caveat}\n\n{approval}",
     },
+    PromptDef {
+        name: "tune-keychron",
+        description: "Review the Keychron settings, RGB and analog (Hall effect) setup and apply the changes the user approves.",
+        argument: (
+            "goal",
+            "What to tune (for example faster rapid trigger for games, a lower report rate for battery life, or a color theme). Optional.",
+        ),
+        template: "Help me tune my Keychron keyboard in Pipette. Goal: {argument}.\n\n\
+1. Call get_status; if its keychron is null, tell me this keyboard does not use the Keychron protocol and stop.\n\
+2. Call get_keychron for the debounce, NKRO, report rate, wireless and Snap Click settings.\n\
+3. If it has keychronRgb, call get_keychron_rgb (and get_lighting for the VialRGB mode and brightness).\n\
+4. If it has analog, call get_keychron_analog for the profiles, actuation points, rapid trigger and SOCD pairs.\n\
+5. Propose a few concrete changes with the reason for each, and only after I agree apply them with \
+set_keychron_settings, set_keychron_rgb or set_keychron_analog (one call per group of related changes).\n\n\
+Firmware updates, bootloader jumps, calibration and factory resets are not available through these tools; \
+point me to Pipette's Keychron editors for those.\n\n\
+{target}\n\n{approval}",
+    },
 ];
 
 pub fn list() -> Vec<Prompt> {
@@ -149,6 +167,18 @@ mod tests {
         assert!(advice.contains("set_qmk_setting") && advice.contains("save_practice_text"));
         assert!(!optimize.contains('{'));
         assert!(get("no-such-prompt", None).is_none());
+        let keychron = text(&get("tune-keychron", None).expect("the prompt"));
+        for tool in [
+            "get_keychron",
+            "get_keychron_rgb",
+            "get_keychron_analog",
+            "set_keychron_settings",
+            "set_keychron_analog",
+        ] {
+            assert!(keychron.contains(tool), "{tool}");
+            assert!(crate::tools::find(tool).is_some(), "{tool} is not declared");
+        }
+        assert!(keychron.contains("approval") && !keychron.contains('{'));
     }
 
     #[test]

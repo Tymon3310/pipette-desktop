@@ -2648,7 +2648,16 @@
         "qmkSettings": "QMK Settings",
         "layoutOptions": "Layout options",
         "layoutKeys": "Keys shown on layer 0",
-        "lighting": "Lighting"
+        "lighting": "Lighting",
+        "keychronSettings": "Keychron settings",
+        "keychronSnapClick": "Keychron Snap Click (SOCD)",
+        "keychronRgb": "Keychron RGB",
+        "keychronPerKeyColors": "Keychron per-key colors (H,S,V)",
+        "keychronMixedRgb": "Keychron Mixed RGB",
+        "keychronAnalog": "Keychron analog (Hall effect)",
+        "keychronAnalogKeys": "Keychron analog keys (mode, actuation, press / release sensitivity in mm)",
+        "keychronAnalogSocd": "Keychron analog SOCD pairs",
+        "keychron": "Keychron settings, RGB and analog"
       },
       "caution": {
         "tappingTerm": "This value is an estimate from typing data, not a safety guarantee. Try it, and change it back if taps or holds feel wrong."

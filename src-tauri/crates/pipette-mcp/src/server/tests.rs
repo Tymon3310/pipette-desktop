@@ -18,10 +18,37 @@ async fn without_the_app_a_call_says_to_start_it() {
     assert_eq!(text(&result), NOT_RUNNING);
 }
 
+#[test]
+fn the_instructions_name_the_keychron_tools() {
+    assert!(super::INSTRUCTIONS.contains("get_keychron") && super::INSTRUCTIONS.contains("set_keychron_"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_keychron_call_is_forwarded_with_its_arguments() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let seen = fake_bridge(dir.path(), |request| {
+        json!({ "id": request["id"], "ok": true, "result": { "changed": true, "profile": request["args"]["profile"] } })
+    })
+    .await;
+    let server = PipetteServer::new(dir.path().to_path_buf());
+    let args = json!({ "profile": 1, "travel": { "mode": "rapid", "actuation_mm": 1.2, "press_sensitivity_mm": 0.2, "release_sensitivity_mm": 0.2 } });
+    let result = server.call("set_keychron_analog", args.as_object().cloned()).await.expect("a tool result");
+    assert_eq!(result.is_error, Some(false));
+    assert_eq!(
+        serde_json::from_str::<Value>(&text(&result)).expect("json"),
+        json!({ "changed": true, "profile": 1 })
+    );
+    let seen = seen.lock().expect("lock").clone();
+    assert_eq!((seen[0]["tool"].clone(), seen[0]["args"].clone()), (json!("set_keychron_analog"), args));
+}
+
 #[tokio::test]
 async fn an_undeclared_tool_is_a_protocol_error() {
     let dir = tempfile::tempdir().expect("a temp dir");
     assert!(PipetteServer::new(dir.path().to_path_buf()).call("format_disk", None).await.is_err());
+    // Keychron's DFU flasher stays out of MCP.
+    assert!(PipetteServer::new(dir.path().to_path_buf()).call("keychron_dfu_flash", None).await.is_err());
 }
 
 /// A fake bridge on the socket that answers each request line with

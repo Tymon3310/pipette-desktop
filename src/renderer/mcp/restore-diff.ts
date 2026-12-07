@@ -3,8 +3,10 @@
 // keymap Pipette is showing:
 // the approval request of restore_snapshot. It covers what applyVilFile
 // (useKeyboardPersistence.ts) writes: keymap, encoders, macros, layout
-// options, the dynamic entries, the QMK settings the keyboard supports, and
-// the layer names (a name the file lacks becomes empty).
+// options, the dynamic entries, the QMK settings the keyboard supports, the
+// layer names (a name the file lacks becomes empty), and on a Keychron
+// keyboard the Keychron settings, RGB and analog profiles the file holds
+// (restoreKeychronSettings, keychron-serialize.ts).
 
 import { serialize } from '../../shared/keycodes/keycodes'
 import { withSerializeProtocol } from '../../shared/keycodes/with-protocol'
@@ -13,8 +15,8 @@ import type { McpApprovalRequest, McpKeyChange, McpSectionTitle, McpValueChange 
 
 /** The fields applyVilFile writes, as one comparable string. */
 export function deviceFingerprint(vil: VilFile): string {
-  const { keymap, encoderLayout, macros, layoutOptions, tapDance, combo, keyOverride, altRepeatKey, qmkSettings, layerNames } = vil
-  return JSON.stringify({ keymap, encoderLayout, macros, layoutOptions, tapDance, combo, keyOverride, altRepeatKey, qmkSettings, layerNames })
+  const { keymap, encoderLayout, macros, layoutOptions, tapDance, combo, keyOverride, altRepeatKey, qmkSettings, layerNames, keychron } = vil
+  return JSON.stringify({ keymap, encoderLayout, macros, layoutOptions, tapDance, combo, keyOverride, altRepeatKey, qmkSettings, layerNames, keychron })
 }
 
 function ids(record: Record<string, number>, protocol: number | undefined): Map<string, string> {
@@ -74,6 +76,32 @@ function qmkChanges(current: VilFile, target: VilFile, supported: ReadonlySet<nu
   })
 }
 
+/** The leaves of a Keychron block by path (`rgb.per_key_colors.3`); a list
+ *  of numbers (a color, the curve) is one leaf. */
+function keychronLeaves(value: unknown, path: string, out: Map<string, string>): Map<string, string> {
+  if (Array.isArray(value) && value.every((v) => typeof v !== 'object' || v === null)) {
+    out.set(path, value.join(','))
+  } else if (value !== null && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) keychronLeaves(child, path ? `${path}.${key}` : key, out)
+  } else if (value !== undefined) {
+    out.set(path, String(value))
+  }
+  return out
+}
+
+/** The Keychron values the file holds that differ from the keyboard's. The
+ *  keyboard's side is empty for what it was not read for (its analog
+ *  profiles unless the caller read them). */
+function keychronChanges(current: VilFile, target: VilFile): McpValueChange[] {
+  if (!current.keychron || !target.keychron) return []
+  const now = keychronLeaves(current.keychron, '', new Map())
+  const then = keychronLeaves(target.keychron, '', new Map())
+  return [...then].flatMap(([label, after]) => {
+    const before = now.get(label) ?? ''
+    return before === after ? [] : [{ label, before, after }]
+  })
+}
+
 /** The approval request for writing `target` over `current`. */
 export function buildRestoreRequest(current: VilFile, target: VilFile, supportedQsids: ReadonlySet<number>): McpApprovalRequest {
   const groups: [McpSectionTitle, McpValueChange[]][] = [
@@ -86,6 +114,7 @@ export function buildRestoreRequest(current: VilFile, target: VilFile, supported
     ['macros', macroChanges(current, target)],
     ['qmkSettings', qmkChanges(current, target, supportedQsids)],
     ['layoutOptions', current.layoutOptions === target.layoutOptions ? [] : [{ label: '', before: String(current.layoutOptions), after: String(target.layoutOptions) }]],
+    ['keychron', keychronChanges(current, target)],
   ]
   return {
     tool: 'restore_snapshot',

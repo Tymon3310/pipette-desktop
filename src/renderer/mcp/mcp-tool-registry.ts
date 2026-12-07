@@ -41,6 +41,8 @@ import { setQmkSetting } from './tools/qmk-settings-write'
 import { setLighting } from './tools/lighting-write'
 import { setEncoder, setLayoutOptions } from './tools/layout-write'
 import { exportKeymap, savePracticeText } from './tools/files'
+import { getKeychron, getKeychronAnalog, getKeychronRgb } from './tools/keychron'
+import { setKeychronAnalog, setKeychronRgb, setKeychronSettings } from './tools/keychron-write'
 
 export type { McpToolHandler }
 
@@ -57,6 +59,9 @@ export const MCP_TOOLS: McpToolRegistry = {
   get_lighting: getLighting,
   get_encoders: getEncoders,
   get_layout_options: getLayoutOptions,
+  get_keychron: getKeychron,
+  get_keychron_rgb: getKeychronRgb,
+  get_keychron_analog: getKeychronAnalog,
   get_typing_summary: getTypingSummary,
   get_wpm_trend: getWpmTrend,
   get_key_heatmap: getKeyHeatmap,
@@ -86,6 +91,9 @@ export const MCP_TOOLS: McpToolRegistry = {
   set_lighting: setLighting,
   set_encoder: setEncoder,
   set_layout_options: setLayoutOptions,
+  set_keychron_settings: setKeychronSettings,
+  set_keychron_rgb: setKeychronRgb,
+  set_keychron_analog: setKeychronAnalog,
   save_practice_text: savePracticeText,
   export_keymap: exportKeymap,
 }

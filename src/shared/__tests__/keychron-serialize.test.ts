@@ -164,4 +164,40 @@ describe('restoreKeychronSettings', () => {
     expect(api.keychronSaveRGB).toHaveBeenCalled()
     expect(api.setVialRGBMode).toHaveBeenCalledWith(4, 5, 6, 7, 8)
   })
+
+  it('asks the keyboard for its profile count when the analog state was never loaded', async () => {
+    const state = emptyKeychronState()
+    state.hasAnalog = true
+    const ok = () => vi.fn(async () => true)
+    const api = {
+      keychronSetDebounce: ok(), keychronSetNkro: ok(), keychronSetReportRate: ok(), keychronSetPollRateV2: ok(),
+      keychronSetWirelessLpm: ok(), keychronSetSnapClick: ok(), keychronSaveSnapClick: ok(),
+      keychronSetPerKeyRGBType: vi.fn(async () => {}), keychronSetPerKeyColor: vi.fn(async () => {}),
+      keychronSetIndicators: vi.fn(async () => {}), keychronSetMixedRGBRegions: vi.fn(async () => {}),
+      keychronSetMixedRGBEffects: vi.fn(async () => {}), keychronSaveRGB: vi.fn(async () => {}), setVialRGBMode: vi.fn(async () => {}),
+      keychronAnalogSetProfileName: ok(), keychronAnalogSetTravel: ok(), keychronAnalogSetAdvanceModeToggle: ok(),
+      keychronAnalogSetAdvanceModeDks: ok(), keychronAnalogSetSocd: ok(), keychronAnalogSaveProfile: ok(),
+      keychronAnalogSetCurve: ok(), keychronAnalogSetGameControllerMode: ok(), keychronAnalogSetProfile: ok(),
+      keychronAnalogGetProfilesInfo: vi.fn(async () => ({ profileCount: 2, socdCount: 1 })),
+    }
+    const profile = (name: string) => ({
+      name,
+      key_configs: { '0,0': { mode: 2, actuation_point: 12, sensitivity: 2, release_sensitivity: 2 } },
+      socd_pairs: [{ type: 3, row1: 0, col1: 0, row2: 0, col2: 1 }, { type: 1, row1: 0, col1: 0, row2: 0, col2: 1 }],
+    })
+    await restoreKeychronSettings(
+      { analog: { current_profile: 1, profiles: [profile('A'), profile('B'), profile('C')] } },
+      state,
+      api,
+      2,
+      2,
+    )
+    expect(api.keychronAnalogGetProfilesInfo).toHaveBeenCalledTimes(1)
+    expect(api.keychronAnalogSetProfileName.mock.calls).toEqual([[0, 'A'], [1, 'B']])
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 2, 12, 2, 2, true)
+    // One SOCD pair per profile, as the keyboard reports.
+    expect(api.keychronAnalogSetSocd).toHaveBeenCalledTimes(2)
+    expect(api.keychronAnalogSaveProfile).toHaveBeenCalledTimes(2)
+    expect(api.keychronAnalogSetProfile).toHaveBeenCalledWith(1)
+  })
 })

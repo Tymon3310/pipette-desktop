@@ -11,6 +11,8 @@ import { runApprovedWrite } from '../run-approved-write'
 import { buildRestoreRequest, deviceFingerprint, requestHasChanges } from '../restore-diff'
 import { asArgs, optionalString, resolveUid } from './args'
 import { requireWriter, type McpToolContext } from './context'
+import { readAnalog } from './keychron'
+import { withAnalog } from './keychron-write'
 
 export const MAX_SNAPSHOT_LABEL = 200
 const MAX_ENTRIES = 'max entries reached'
@@ -59,7 +61,7 @@ export async function restoreSnapshot(args: unknown, context: McpToolContext): P
   if (source !== 'snapshot' && source !== 'backup') throw new Error('source must be snapshot or backup')
   const { state } = keyboard
   let target = await loadTarget(state.uid, id, source)
-  const current = actions.serialize()
+  let current = actions.serialize()
   if (isVilFileV1(target) && state.definition) {
     target = migrateVilFileToV2(target, {
       definition: state.definition,
@@ -68,6 +70,10 @@ export async function restoreSnapshot(args: unknown, context: McpToolContext): P
       featureFlags: current.featureFlags,
     })
   }
+  // The analog profiles a file holds are restored too; useKeyboard does not
+  // keep the keyboard's, so they are read for the comparison.
+  const kc = state.keychron
+  if (target.keychron?.analog && kc?.hasAnalog) current = withAnalog(current, kc, await readAnalog(state))
   const request = buildRestoreRequest(current, target, state.supportedQsids)
   return runApprovedWrite({
     context, writer, actions,

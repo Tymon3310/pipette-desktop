@@ -21,6 +21,7 @@
 // virtual keyboard, its unlock included, takes about ten seconds, and the
 // margin leaves room for a slower real keyboard.
 
+import type { VilFile } from '../../shared/types/protocol'
 import type { McpApprovalOutcome, McpApprovalRequest } from './approval-store'
 import { waitForMcpUnlock } from './unlock-gate'
 import type { McpKeyboardActions, McpToolContext, McpWriter } from './tools/context'
@@ -62,6 +63,10 @@ export interface ApprovedWrite {
   write: (proceed: () => boolean) => Promise<void>
   /** What the tool returns besides `changed` and `backupId`. */
   summary: Record<string, unknown>
+  /** The keyboard file the backup saves, when it needs more than
+   *  actions.serialize() holds (the Keychron analog profiles, which
+   *  useKeyboard's state does not keep). */
+  serializeBackup?: () => Promise<VilFile>
 }
 
 let queue: Promise<unknown> = Promise.resolve()
@@ -120,7 +125,7 @@ async function runOne(write: ApprovedWrite, signal: AbortSignal): Promise<Record
     await checkUnchanged()
     let backupId: string | null = null
     if (request.backup) {
-      const json = JSON.stringify(actions.serialize())
+      const json = JSON.stringify(write.serializeBackup ? await write.serializeBackup() : actions.serialize())
       const saved = await window.vialAPI.mcpBackupSave(uid, json, `MCP: ${request.tool}`)
       if (!saved.success || !saved.entry) throw new Error(`the backup could not be saved (${saved.error ?? 'unknown error'}); nothing was written`)
       backupId = saved.entry.id
