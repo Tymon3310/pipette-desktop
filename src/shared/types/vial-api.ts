@@ -14,6 +14,7 @@ import type {
   DynamicEntryCounts,
   UnlockStatus,
 } from './protocol'
+import type { KeychronCalibrationState } from './keychron'
 import type { SnapshotMeta, SnapshotUpdateOptions } from './snapshot-store'
 import type { AnalyzeFilterSnapshotMeta } from './analyze-filter-store'
 import type { RunKeystrokeLog, RunLogMeta } from './typing-run-log'
@@ -175,7 +176,7 @@ export interface VialAPI {
   keychronAnalogSetGameControllerMode(mode: number): Promise<boolean>
   keychronAnalogGetProfileRaw(profile: number, offset: number, size: number): Promise<number[]>
   keychronAnalogStartCalibration(calibType: number): Promise<boolean>
-  keychronAnalogGetCalibrationState(): Promise<{ calibrated: number; state: number } | null>
+  keychronAnalogGetCalibrationState(): Promise<KeychronCalibrationState | null>
   keychronAnalogGetRealtimeTravel(row: number, col: number): Promise<{ row: number; col: number; travelMm: number; travelRaw: number; value: number; zero: number; full: number; state: number } | null>
   keychronAnalogSetProfileName(profile: number, name: string): Promise<boolean>
   keychronAnalogSetAdvanceModeClear(profile: number, row: number, col: number): Promise<boolean>

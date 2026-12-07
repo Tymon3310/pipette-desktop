@@ -108,6 +108,7 @@ import type {
   OsIndicatorConfig,
   MixedRGBEffect,
   AnalogProfile,
+  KeychronCalibrationState,
 } from '../shared/types/keychron'
 import { emptyKeychronState } from '../shared/types/keychron'
 
@@ -977,16 +978,20 @@ export async function startKeychronCalibration(calibType: number): Promise<boole
   return resp[0] === KC_ANALOG_MATRIX && resp[1] === AMC_CALIBRATE && resp[2] === KC_SUCCESS
 }
 
-/** Get current calibration state. */
-export async function getKeychronCalibrationState(): Promise<{
-  calibrated: number
-  state: number
-} | null> {
+/** Get current calibration state: the calibrated flags, the calibration
+ *  state and, per matrix row, a 24-bit LE bitmap of the keys that reported
+ *  calibrated in this run (bytes 4.., 3 per row). */
+export async function getKeychronCalibrationState(): Promise<KeychronCalibrationState | null> {
   const resp = await sendReceive(cmd(KC_ANALOG_MATRIX, AMC_GET_CALIBRATE_STATE))
   if (resp[0] === KC_ANALOG_MATRIX && resp[1] === AMC_GET_CALIBRATE_STATE) {
+    const calibratedRows: number[] = []
+    for (let off = 4; off + 2 < resp.length && off + 2 < MSG_LEN; off += 3) {
+      calibratedRows.push(resp[off] | (resp[off + 1] << 8) | (resp[off + 2] << 16))
+    }
     return {
       calibrated: resp[2],
       state: resp[3],
+      calibratedRows,
     }
   }
   return null

@@ -29,6 +29,10 @@ export interface KleKey {
   nub: boolean
   stepped: boolean
   ghost: boolean
+  /** Five-way stick / knob (Keychron layout field `stick: 1`), when given */
+  stick?: boolean
+  /** Stick direction matrix positions (up, right, down, left), when given */
+  subkey?: [number, number][]
 }
 
 /** Parsed keyboard layout from KLE data */

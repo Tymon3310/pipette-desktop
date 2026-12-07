@@ -61,6 +61,10 @@ interface KleProperties {
   sm?: string
   sb?: string
   st?: string
+  /** Keychron: five-way stick key (applies to the next key only) */
+  stick?: number | boolean
+  /** Keychron: stick direction positions [[row, col] x 4] (next key only) */
+  subkey?: unknown
 }
 
 /** Parse KLE JSON rows into a KeyboardLayout */
@@ -84,6 +88,8 @@ export function parseKle(rows: unknown[][]): KeyboardLayout {
   let currentStepped = false
   let currentDecal = false
   let currentGhost = false
+  let currentStick = false
+  let currentSubkey: [number, number][] | null = null
   let currentTextColor: (string | null)[] = new Array<string | null>(12).fill(null)
   let currentTextSize: (number | null)[] = []
 
@@ -158,6 +164,11 @@ export function parseKle(rows: unknown[][]): KeyboardLayout {
           ghost: currentGhost,
         }
 
+        if (currentStick) {
+          newKey.stick = true
+          if (currentSubkey) newKey.subkey = currentSubkey
+        }
+
         // Parse key labels for row/col, encoder, and layout info
         parseKeyLabels(newKey)
 
@@ -174,6 +185,8 @@ export function parseKle(rows: unknown[][]): KeyboardLayout {
         currentNub = false
         currentStepped = false
         currentDecal = false
+        currentStick = false
+        currentSubkey = null
       } else if (typeof item === 'object' && item !== null) {
         const props = item as KleProperties
 
@@ -257,6 +270,12 @@ export function parseKle(rows: unknown[][]): KeyboardLayout {
         if (props.d !== undefined) {
           currentDecal = props.d
         }
+        if (props.stick !== undefined) {
+          currentStick = props.stick === true || props.stick === 1
+        }
+        if (props.subkey !== undefined) {
+          currentSubkey = parseSubkey(props.subkey)
+        }
         if (props.g !== undefined && props.g) {
           currentGhost = props.g
         }
@@ -269,6 +288,23 @@ export function parseKle(rows: unknown[][]): KeyboardLayout {
   }
 
   return { keys }
+}
+
+/** Keychron `subkey`: exactly four [row, col] pairs, else ignored. */
+function parseSubkey(raw: unknown): [number, number][] | null {
+  if (!Array.isArray(raw) || raw.length !== 4) return null
+  const out: [number, number][] = []
+  for (const pos of raw) {
+    if (
+      !Array.isArray(pos) ||
+      pos.length !== 2 ||
+      !pos.every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0)
+    ) {
+      return null
+    }
+    out.push([pos[0], pos[1]])
+  }
+  return out
 }
 
 /** Extract row/col, encoder info, and layout options from key labels */

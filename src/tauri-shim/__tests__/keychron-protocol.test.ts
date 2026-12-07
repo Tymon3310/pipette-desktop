@@ -753,7 +753,17 @@ describe('Keychron Protocol — Analog Matrix', () => {
 
       const result = await getKeychronCalibrationState()
 
-      expect(result).toEqual({ calibrated: 1, state: 3 })
+      expect(result).toMatchObject({ calibrated: 1, state: 3 })
+    })
+
+    it('parses the per-row calibrated bitmaps (24-bit LE from byte 4)', async () => {
+      // row 0: cols 0 and 9; row 1: col 23
+      const r = resp(0xa9, 0x41, 0x03, 0x03, 0x01, 0x02, 0x00, 0x00, 0x00, 0x80)
+      mockSendReceive.mockResolvedValueOnce(r)
+      const result = await getKeychronCalibrationState()
+      expect(result?.calibratedRows.slice(0, 3)).toEqual([0x000201, 0x800000, 0])
+      // 32-byte report: 9 rows of 3 bytes fit after the 4 header bytes
+      expect(result?.calibratedRows).toHaveLength(9)
     })
 
     it('returns null on failure', async () => {

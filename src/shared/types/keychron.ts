@@ -82,6 +82,16 @@ export interface AnalogProfile {
   okmcConfigs: OKMCSlotConfig[]
 }
 
+/** AMC_GET_CALIBRATE_STATE reply. */
+export interface KeychronCalibrationState {
+  /** Calibrated flags (bit 0 zero travel, bit 1 full travel) */
+  calibrated: number
+  /** CALIB_* state */
+  state: number
+  /** Per matrix row, bitmap (bit = column) of keys calibrated in this run */
+  calibratedRows: number[]
+}
+
 /** Complete Analog Matrix state. */
 export interface KeychronAnalogState {
   isDebug?: boolean

@@ -313,3 +313,24 @@ describe('KLE Parser', () => {
     })
   })
 })
+
+describe('Keychron stick keys', () => {
+  it('reads stick and subkey for the next key only', () => {
+    const { keys } = parseKle([[{ stick: 1, subkey: [[5, 0], [5, 1], [5, 2], [5, 3]] }, '4,0', '4,1']])
+    expect(keys[0].stick).toBe(true)
+    expect(keys[0].subkey).toEqual([[5, 0], [5, 1], [5, 2], [5, 3]])
+    expect(keys[1].stick).toBeUndefined()
+    expect(keys[1].subkey).toBeUndefined()
+  })
+
+  it('ignores a malformed subkey but keeps the stick flag', () => {
+    const { keys } = parseKle([[{ stick: true, subkey: [[5, 0], [5, 1]] }, '4,0']])
+    expect(keys[0].stick).toBe(true)
+    expect(keys[0].subkey).toBeUndefined()
+  })
+
+  it('leaves keys without the fields unchanged', () => {
+    const { keys } = parseKle([['0,0']])
+    expect('stick' in keys[0]).toBe(false)
+  })
+})

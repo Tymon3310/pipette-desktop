@@ -26,6 +26,7 @@ import {
   keyboardState,
   keychronAnswers,
   keychronKeyboardState,
+  key,
   NOW,
   UID,
   type ApiMock,
@@ -285,6 +286,22 @@ describe('set_keychron_analog', () => {
     expect(api.keychronAnalogSetCurve).toHaveBeenCalledWith([0, 0, 80, 80, 170, 170, 255, 255])
     expect(api.keychronAnalogSetGameControllerMode).toHaveBeenCalledWith(1)
     expect(api.keychronAnalogSetProfile).toBeUndefined()
+  })
+
+  it('leaves five-way stick keys out of travel writes', async () => {
+    const base = keychronKeyboardState()
+    const withStick: KeyboardState = {
+      ...base,
+      layout: { keys: [key(0, 0), key(0, 1), key(1, 0), key(1, 1, { stick: true })] },
+    }
+    const h = harness(withStick)
+    await expect(
+      setKeychronAnalog({ travel: { mode: 'regular', actuation_mm: 1, keys: [{ row: 1, col: 1 }] } }, h.context),
+    ).rejects.toThrow('five-way stick')
+    await setKeychronAnalog({ travel: { mode: 'regular', actuation_mm: 0.5 } }, h.context)
+    expect(firstRequest(h).sections?.find((s) => s.title === 'keychronAnalogKeys')?.changes).toHaveLength(3)
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 5, 3, 3, false, [0b11, 0b01])
+    expect(api.keychronAnalogSetTravel).not.toHaveBeenCalledWith(0, 1, 5, 3, 3, true)
   })
 
   it('refuses bad travel, keys outside the matrix and a curve of the wrong length', async () => {

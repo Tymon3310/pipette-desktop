@@ -9,6 +9,7 @@ import { serializeKeychronState, restoreKeychronSettings } from '../../shared/ke
 import { splitMacroBuffer, deserializeMacro, macroActionsToJson, jsonToMacroActions } from '../../shared/macro'
 import type { KeychronState } from '../../shared/types/keychron'
 import { parseDefinitionLayout } from '../../shared/kle/definition-layout'
+import { stickPositions } from '../../shared/keychron-analog-keys'
 import type { SetState, KeyboardRefs, BootGuardRef, ApplyVilResult, KeyboardState } from './keyboard-types'
 import { emptyState } from './keyboard-types'
 import { padMacroBuffer } from './pad-macro-buffer'
@@ -258,6 +259,7 @@ export function useKeyboardPersistence(
             api,
             stateRef.current.rows,
             stateRef.current.cols,
+            stickPositions(stateRef.current.layout?.keys ?? []),
           )
           const kcState = await api.keychronReload()
           if (kcState) {

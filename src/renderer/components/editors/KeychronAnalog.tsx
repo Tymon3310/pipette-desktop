@@ -22,6 +22,8 @@ import {
   CALIB_ZERO_TRAVEL_MANUAL,
   CALIB_FULL_TRAVEL_MANUAL,
   CALIB_SAVE_AND_EXIT,
+  ADV_MODE_CLEAR,
+  ADV_MODE_OKMC,
   OKMC_ACTION_NAMES,
   OKMC_ACTION_NONE,
   SOCD_TYPE_NAMES,
@@ -30,6 +32,23 @@ import {
 import { codeToLabel } from '../../../shared/keycodes/keycodes'
 import { Tooltip } from '../ui/Tooltip'
 import { BTN_SECONDARY } from '../../constants/ui-tokens'
+import { filterVisibleKeys, repositionLayoutKeys } from '../../../shared/kle/filter-keys'
+import {
+  allKeysCalibrated,
+  allocateDksSlots,
+  analogKeyPositions,
+  calibrationPositions,
+  dksSlotOwners,
+  isKeyCalibrated,
+  posKey,
+  stickPositions,
+  travelRowMask,
+} from '../../../shared/keychron-analog-keys'
+
+/** How long a run whose required keys all report calibrated is left for
+ *  the firmware to finish by itself before the editor saves and exits
+ *  (the Launcher waits 4 s; the firmware's own exit delay is 3 s). */
+const CALIB_COMPLETE_GRACE_MS = 4000
 
 interface Props {
   analog: KeychronAnalogState
@@ -38,11 +57,27 @@ interface Props {
   cols: number
   keymap: Map<string, number>
   defaultLayer?: number
+  /** Selected layout options (layout index -> option) */
+  layoutOptions?: Map<number, number>
+  /** "row,col" of the definition's skipCalibrationKeys */
+  skipCalibrationKeys?: ReadonlySet<string>
 }
+
+const NO_LAYOUT_OPTIONS = new Map<number, number>()
+const NO_SKIP_KEYS: ReadonlySet<string> = new Set()
 
 type AnalogTab = 'actuation' | 'socd' | 'gamepad' | 'calibration' | 'dks'
 
-export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer: defaultLayerProp }: Props) {
+export function KeychronAnalog({
+  analog,
+  keys,
+  rows,
+  cols,
+  keymap,
+  defaultLayer: defaultLayerProp,
+  layoutOptions = NO_LAYOUT_OPTIONS,
+  skipCalibrationKeys = NO_SKIP_KEYS,
+}: Props) {
   const { t } = useTranslation()
   const api = window.vialAPI
 
@@ -68,12 +103,31 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
   // Per-key selection
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
 
+  // Keys of the selected layout options; five-way stick positions get no
+  // travel, rapid trigger, DKS or calibration (Keychron Launcher rule).
+  const visibleKeys = useMemo(
+    () => filterVisibleKeys(repositionLayoutKeys(keys, layoutOptions), layoutOptions),
+    [keys, layoutOptions],
+  )
+  const stickKeys = useMemo(() => stickPositions(keys), [keys])
+  const analogPositions = useMemo(() => analogKeyPositions(visibleKeys), [visibleKeys])
+  const calibPositions = useMemo(
+    () => calibrationPositions(visibleKeys, skipCalibrationKeys),
+    [visibleKeys, skipCalibrationKeys],
+  )
+
   // SOCD state
   const [socdPairsState, setSocdPairsState] = useState<SOCDPair[]>(
     analog.profiles[currentProfile]?.socdPairs ?? [],
   )
 
   // DKS (OKMC) state
+  const [dksError, setDksError] = useState<string | null>(null)
+  // Advance-mode changes written since the profile was read ("row,col" ->
+  // mode/data), so slot allocation sees them without a reload.
+  const [advOverrides, setAdvOverrides] = useState<
+    Map<string, Pick<AnalogKeyConfig, 'advMode' | 'advModeData'>>
+  >(new Map())
   const [activeDksSlot, setActiveDksSlot] = useState(0)
   const [dksConfigsState, setDksConfigsState] = useState<OKMCSlotConfig[]>(
     analog.profiles[currentProfile]?.okmcConfigs ?? [],
@@ -88,6 +142,9 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
   const [calibrating, setCalibrating] = useState(false)
   const [calibPhase, setCalibPhase] = useState<'idle' | 'zero' | 'full'>('idle')
   const calibIntervalRef = useRef<number | null>(null)
+  const [calibratedRows, setCalibratedRows] = useState<number[]>([])
+  const [calibComplete, setCalibComplete] = useState(false)
+  const calibFinishTimerRef = useRef<number | null>(null)
 
   // SOCD key-pick mode: { pairIndex, whichKey: 1|2 } or null
   const [socdPickMode, setSocdPickMode] = useState<{ pairIdx: number; whichKey: 1 | 2 } | null>(
@@ -137,7 +194,22 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
 
     setSocdPairsState(profile.socdPairs)
     setDksConfigsState(profile.okmcConfigs)
+    setAdvOverrides(new Map())
+    setDksError(null)
   }, [currentProfile, analog.profiles])
+
+  // The current profile's advance modes with the writes made since it was read
+  const advKeyConfigs = useMemo(() => {
+    const merged = new Map<string, Pick<AnalogKeyConfig, 'advMode' | 'advModeData'>>(
+      analog.profiles[currentProfile]?.keyConfigs ?? [],
+    )
+    for (const [pos, adv] of advOverrides) merged.set(pos, adv)
+    return merged
+  }, [analog.profiles, currentProfile, advOverrides])
+  const dksOwners = useMemo(
+    () => dksSlotOwners(advKeyConfigs, analog.okmcCount),
+    [advKeyConfigs, analog.okmcCount],
+  )
 
   // Measure keyboard widget container and compute scale
   useLayoutEffect(() => {
@@ -230,29 +302,46 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
 
   // Apply global travel settings
   const handleApplyGlobal = useCallback(async () => {
-    const ok = await api.keychronAnalogSetTravel(
-      currentProfile,
-      globalMode,
-      globalActPt,
-      globalSens,
-      globalRlsSens,
-      true, // 'entire' = apply to all keys
-    )
+    // With five-way stick keys the Launcher writes every other key instead
+    // of the profile-wide setting, which would also reach the stick.
+    const ok =
+      stickKeys.size > 0
+        ? await api.keychronAnalogSetTravel(
+            currentProfile,
+            globalMode,
+            globalActPt,
+            globalSens,
+            globalRlsSens,
+            false,
+            travelRowMask(analogPositions, rows),
+          )
+        : await api.keychronAnalogSetTravel(
+            currentProfile,
+            globalMode,
+            globalActPt,
+            globalSens,
+            globalRlsSens,
+            true, // 'entire' = apply to all keys
+          )
     if (ok) scheduleSave()
-  }, [api, currentProfile, globalMode, globalActPt, globalSens, globalRlsSens, scheduleSave])
+  }, [
+    api,
+    currentProfile,
+    globalMode,
+    globalActPt,
+    globalSens,
+    globalRlsSens,
+    scheduleSave,
+    stickKeys,
+    analogPositions,
+    rows,
+  ])
 
   // Apply to selected keys only
   const handleApplySelected = useCallback(async () => {
-    if (selectedKeys.size === 0) return
-
-    // Build row bitmask
-    const rowMask = new Array(rows).fill(0)
-    for (const key of selectedKeys) {
-      const [r, c] = key.split(',').map(Number)
-      if (r !== undefined && c !== undefined) {
-        rowMask[r] |= 1 << c
-      }
-    }
+    const targets = [...selectedKeys].filter((pos) => !stickKeys.has(pos))
+    if (targets.length === 0) return
+    const rowMask = travelRowMask(targets, rows)
 
     const ok = await api.keychronAnalogSetTravel(
       currentProfile,
@@ -272,6 +361,7 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
     globalSens,
     globalRlsSens,
     selectedKeys,
+    stickKeys,
     rows,
     scheduleSave,
   ])
@@ -279,7 +369,9 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
   // Key click for selection
   const handleKeyClick = useCallback(
     (key: KleKey, _maskClicked: boolean, event?: { ctrlKey: boolean; shiftKey: boolean }) => {
-      const id = `${key.row},${key.col}`
+      const id = posKey(key.row, key.col)
+      // Five-way stick positions take no analog settings
+      if (stickKeys.has(id)) return
       setSelectedKeys((prev) => {
         if (event?.ctrlKey || event?.shiftKey) {
           // Toggle with modifier
@@ -295,18 +387,12 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
         return new Set([id])
       })
     },
-    [],
+    [stickKeys],
   )
 
   const handleSelectAll = useCallback(() => {
-    const all = new Set<string>()
-    for (const k of keys) {
-      if (k.row !== undefined && k.col !== undefined) {
-        all.add(`${k.row},${k.col}`)
-      }
-    }
-    setSelectedKeys(all)
-  }, [keys])
+    setSelectedKeys(new Set(analogPositions))
+  }, [analogPositions])
 
   const handleDeselectAll = useCallback(() => {
     setSelectedKeys(new Set())
@@ -388,9 +474,23 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
   }, [])
 
   const handleApplyDksToSelected = useCallback(async () => {
-    if (selectedKeys.size === 0) return
+    setDksError(null)
+    const targets = [...selectedKeys].filter((pos) => !stickKeys.has(pos))
+    if (targets.length === 0) return
     const cfg = dksConfigsState[activeDksSlot]
     if (!cfg) return
+
+    // Each key keeps its own slot, else takes the first free one.
+    const slots = allocateDksSlots(targets, advKeyConfigs, analog.okmcCount)
+    if (!slots) {
+      setDksError(
+        t(
+          'keychron.analog.dksSpaceFull',
+          'Space full. Delete existing DKS to set a new one.',
+        ),
+      )
+      return
+    }
 
     // Decode events into 4 actions per keycode slot
     const actions: number[] = []
@@ -411,29 +511,52 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
     }
 
     let allOk = true
-    for (const key of selectedKeys) {
-      const [r, c] = key.split(',').map(Number)
-      if (r !== undefined && c !== undefined) {
-        const ok = await api.keychronAnalogSetAdvanceModeDks(
-          currentProfile,
-          r,
-          c,
-          activeDksSlot,
-          cfg.shallowAct,
-          cfg.shallowDeact,
-          cfg.deepAct,
-          cfg.deepDeact,
-          cfg.keycodes,
-          actions,
-        )
-        if (!ok) allOk = false
-      }
+    const written = new Map<string, number>()
+    for (const [pos, slot] of slots) {
+      const [r, c] = pos.split(',').map(Number)
+      const ok = await api.keychronAnalogSetAdvanceModeDks(
+        currentProfile,
+        r,
+        c,
+        slot,
+        cfg.shallowAct,
+        cfg.shallowDeact,
+        cfg.deepAct,
+        cfg.deepDeact,
+        cfg.keycodes,
+        actions,
+      )
+      if (ok) written.set(pos, slot)
+      else allOk = false
     }
 
+    if (written.size > 0) {
+      setAdvOverrides((prev) => {
+        const next = new Map(prev)
+        for (const [pos, slot] of written) next.set(pos, { advMode: ADV_MODE_OKMC, advModeData: slot })
+        return next
+      })
+      setDksConfigsState((prev) => {
+        const next = [...prev]
+        for (const slot of written.values()) next[slot] = { ...cfg, events: [...cfg.events], keycodes: [...cfg.keycodes] }
+        return next
+      })
+    }
     if (allOk) {
       scheduleSave()
     }
-  }, [selectedKeys, dksConfigsState, activeDksSlot, currentProfile, api, scheduleSave])
+  }, [
+    selectedKeys,
+    stickKeys,
+    dksConfigsState,
+    activeDksSlot,
+    advKeyConfigs,
+    analog.okmcCount,
+    currentProfile,
+    api,
+    scheduleSave,
+    t,
+  ])
 
   // Game Controller mode
   const handleGcModeChange = useCallback(
@@ -463,35 +586,45 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
   }, [api, curve, scheduleSave])
 
   // Calibration
+  const clearCalibFinishTimer = useCallback(() => {
+    if (calibFinishTimerRef.current !== null) {
+      window.clearTimeout(calibFinishTimerRef.current)
+      calibFinishTimerRef.current = null
+    }
+  }, [])
+
   const handleStartCalibZero = useCallback(async () => {
     const ok = await api.keychronAnalogStartCalibration(CALIB_ZERO_TRAVEL_MANUAL)
     if (ok) {
+      clearCalibFinishTimer()
+      setCalibratedRows([])
+      setCalibComplete(false)
       setCalibrating(true)
       setCalibPhase('zero')
     }
-  }, [api])
+  }, [api, clearCalibFinishTimer])
 
+  const stopCalibUi = useCallback(() => {
+    clearCalibFinishTimer()
+    setCalibrating(false)
+    setCalibPhase('idle')
+    setRealtimeTravel(null)
+    if (calibIntervalRef.current) {
+      window.clearInterval(calibIntervalRef.current)
+      calibIntervalRef.current = null
+    }
+  }, [clearCalibFinishTimer])
+
+  // Finish and Cancel both save and exit: the firmware keeps the previous
+  // full-travel value of every key not pressed in this run.
   const handleFinishCalib = useCallback(async () => {
     await api.keychronAnalogStartCalibration(CALIB_SAVE_AND_EXIT)
-    setCalibrating(false)
-    setCalibPhase('idle')
-    setRealtimeTravel(null)
-    if (calibIntervalRef.current) {
-      window.clearInterval(calibIntervalRef.current)
-      calibIntervalRef.current = null
-    }
-  }, [api])
+    stopCalibUi()
+  }, [api, stopCalibUi])
 
-  const handleCancelCalib = useCallback(async () => {
-    await api.keychronAnalogStartCalibration(CALIB_SAVE_AND_EXIT)
-    setCalibrating(false)
-    setCalibPhase('idle')
-    setRealtimeTravel(null)
-    if (calibIntervalRef.current) {
-      window.clearInterval(calibIntervalRef.current)
-      calibIntervalRef.current = null
-    }
-  }, [api])
+  const handleCancelCalib = handleFinishCalib
+
+  useEffect(() => clearCalibFinishTimer, [clearCalibFinishTimer])
 
   // Poll calibration state and realtime travel during calibration.
   useEffect(() => {
@@ -499,18 +632,28 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
       calibIntervalRef.current = window.setInterval(async () => {
         const state = await api.keychronAnalogGetCalibrationState()
         if (state) {
+          const bits = state.calibratedRows ?? []
+          setCalibratedRows(bits)
           if (state.state === CALIB_ZERO_TRAVEL_MANUAL) {
             setCalibPhase('zero')
           } else if (state.state === CALIB_FULL_TRAVEL_MANUAL) {
             setCalibPhase('full')
-          } else if (state.state === CALIB_OFF) {
-            setCalibrating(false)
-            setCalibPhase('idle')
-            setRealtimeTravel(null)
-            if (calibIntervalRef.current) {
-              window.clearInterval(calibIntervalRef.current)
-              calibIntervalRef.current = null
+            // Complete once every real key (not stick, not in
+            // skipCalibrationKeys) reports calibrated. Keys that never
+            // calibrate keep the firmware from finishing by itself, so
+            // save and exit after a grace period.
+            if (allKeysCalibrated(calibPositions, bits)) {
+              setCalibComplete(true)
+              if (calibFinishTimerRef.current === null) {
+                calibFinishTimerRef.current = window.setTimeout(() => {
+                  calibFinishTimerRef.current = null
+                  void handleFinishCalib()
+                }, CALIB_COMPLETE_GRACE_MS)
+              }
             }
+          } else if (state.state === CALIB_OFF) {
+            if (allKeysCalibrated(calibPositions, bits)) setCalibComplete(true)
+            stopCalibUi()
             return
           }
         }
@@ -538,7 +681,7 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
         }
       }
     }
-  }, [api, calibrating, selectedCalibKey])
+  }, [api, calibrating, selectedCalibKey, calibPositions, handleFinishCalib, stopCalibUi])
 
   const tabBtnClass = (tab: AnalogTab) =>
     `rounded px-3 py-1.5 text-sm font-medium transition-colors ${
@@ -650,6 +793,7 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
             <div data-kb-widget>
               <KeyboardWidget
                 keys={keys}
+                layoutOptions={layoutOptions}
                 keycodes={widgetKeycodes}
                 multiSelectedKeys={selectedKeys}
                 onKeyClick={handleKeyClick}
@@ -838,10 +982,22 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
               {dksConfigsState.map((_, i) => (
                 <option key={i} value={i}>
                   Slot {i}
+                  {dksOwners[i] ? ` (${dksOwners[i]})` : ''}
                 </option>
               ))}
             </select>
+            <span className="text-xs text-content-secondary">
+              {t(
+                'keychron.analog.dksSlotHint',
+                'Assigning gives each key its own slot (the one it already has, else the first free one).',
+              )}
+            </span>
           </div>
+          {dksError && (
+            <div className="rounded border border-danger/50 bg-danger/10 p-2 text-sm text-danger" role="alert">
+              {dksError}
+            </div>
+          )}
 
           {dksConfigsState[activeDksSlot] &&
             (() => {
@@ -949,6 +1105,7 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
               <div data-kb-widget>
                 <KeyboardWidget
                   keys={keys}
+                  layoutOptions={layoutOptions}
                   keycodes={widgetKeycodes}
                   multiSelectedKeys={selectedKeys}
                   onKeyClick={handleKeyClick}
@@ -975,13 +1132,23 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
                     className="rounded border border-edge px-4 py-1.5 text-sm font-medium hover:bg-surface-dim disabled:opacity-40"
                     onClick={async () => {
                       if (selectedKeys.size === 0) return
+                      setDksError(null)
                       let allOk = true
+                      const cleared: string[] = []
                       for (const key of selectedKeys) {
                         const [r, c] = key.split(',').map(Number)
                         if (r !== undefined && c !== undefined) {
                           const ok = await api.keychronAnalogSetAdvanceModeClear(currentProfile, r, c)
-                          if (!ok) allOk = false
+                          if (ok) cleared.push(key)
+                          else allOk = false
                         }
+                      }
+                      if (cleared.length > 0) {
+                        setAdvOverrides((prev) => {
+                          const next = new Map(prev)
+                          for (const pos of cleared) next.set(pos, { advMode: ADV_MODE_CLEAR, advModeData: 0 })
+                          return next
+                        })
                       }
                       if (allOk) scheduleSave()
                     }}
@@ -1023,6 +1190,7 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
                 <div data-kb-widget>
                   <KeyboardWidget
                     keys={keys}
+                    layoutOptions={layoutOptions}
                     keycodes={widgetKeycodes}
                     multiSelectedKeys={new Set()}
                     onKeyClick={(key) => handleSocdKeyPick(key)}
@@ -1226,6 +1394,19 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
               'Calibrate the Hall Effect sensors. Start zero calibration first; the firmware will automatically advance to full travel and save when complete.',
             )}
           </p>
+          {(skipCalibrationKeys.size > 0 || stickKeys.size > 0) && (
+            <p className="text-sm text-content-secondary">
+              {t(
+                'keychron.analog.calibSkipNote',
+                'Certain controls, such as the five-way knob, do not require calibration.',
+              )}
+            </p>
+          )}
+          {calibComplete && !calibrating && (
+            <p className="text-sm text-green-500">
+              {t('keychron.analog.calibDone', 'All keys calibrated.')}
+            </p>
+          )}
 
           {!calibrating ? (
             <div className="flex gap-2">
@@ -1246,6 +1427,20 @@ export function KeychronAnalog({ analog, keys, rows, cols, keymap, defaultLayer:
                     : t('keychron.analog.calibFull', 'Full Travel (press each key fully)')}
                 </span>
               </div>
+
+              {calibPhase === 'full' && calibPositions.length > 0 && (
+                <div className="text-sm" data-testid="calib-progress">
+                  {t('keychron.analog.calibProgress', '{{done}} of {{total}} keys calibrated', {
+                    done: calibPositions.filter((pos) => {
+                      const [r, c] = pos.split(',').map(Number)
+                      return isKeyCalibrated(calibratedRows, r, c)
+                    }).length,
+                    total: calibPositions.length,
+                  })}
+                  {calibComplete &&
+                    ` - ${t('keychron.analog.calibSaving', 'all done, saving...')}`}
+                </div>
+              )}
 
               {/* Key selector for realtime monitoring */}
               <div className="flex items-center gap-2">

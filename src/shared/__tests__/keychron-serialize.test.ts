@@ -200,4 +200,48 @@ describe('restoreKeychronSettings', () => {
     expect(api.keychronAnalogSaveProfile).toHaveBeenCalledTimes(2)
     expect(api.keychronAnalogSetProfile).toHaveBeenCalledWith(1)
   })
+  it('leaves five-way stick positions out of a profile import and writes the rest per key', async () => {
+    const state = emptyKeychronState()
+    state.hasAnalog = true
+    const ok = () => vi.fn(async () => true)
+    const api = {
+      keychronSetDebounce: ok(), keychronSetNkro: ok(), keychronSetReportRate: ok(), keychronSetPollRateV2: ok(),
+      keychronSetWirelessLpm: ok(), keychronSetSnapClick: ok(), keychronSaveSnapClick: ok(),
+      keychronSetPerKeyRGBType: vi.fn(async () => {}), keychronSetPerKeyColor: vi.fn(async () => {}),
+      keychronSetIndicators: vi.fn(async () => {}), keychronSetMixedRGBRegions: vi.fn(async () => {}),
+      keychronSetMixedRGBEffects: vi.fn(async () => {}), keychronSaveRGB: vi.fn(async () => {}), setVialRGBMode: vi.fn(async () => {}),
+      keychronAnalogSetProfileName: ok(), keychronAnalogSetTravel: ok(), keychronAnalogSetAdvanceModeToggle: ok(),
+      keychronAnalogSetAdvanceModeDks: ok(), keychronAnalogSetSocd: ok(), keychronAnalogSaveProfile: ok(),
+      keychronAnalogSetCurve: ok(), keychronAnalogSetGameControllerMode: ok(), keychronAnalogSetProfile: ok(),
+      keychronAnalogGetProfilesInfo: vi.fn(async () => ({ profileCount: 1, socdCount: 0 })),
+    }
+    const travel = { mode: 1, actuation_point: 20, sensitivity: 3, release_sensitivity: 3 }
+    await restoreKeychronSettings(
+      {
+        analog: {
+          profiles: [
+            {
+              name: 'A',
+              key_configs: {
+                '0,0': travel,
+                '0,1': travel,
+                '1,0': { ...travel, adv_mode: 3 },
+                '1,1': { ...travel, actuation_point: 10 },
+              },
+            },
+          ],
+        },
+      },
+      state,
+      api,
+      2,
+      2,
+      new Set(['1,0']),
+    )
+    // No profile-wide write (it would reach the stick): one write per group.
+    expect(api.keychronAnalogSetTravel).not.toHaveBeenCalledWith(0, 1, 20, 3, 3, true)
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 20, 3, 3, false, [0b11, 0])
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 10, 3, 3, false, [0, 0b10])
+    expect(api.keychronAnalogSetAdvanceModeToggle).not.toHaveBeenCalled()
+  })
 })

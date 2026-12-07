@@ -221,6 +221,10 @@ export async function restoreKeychronSettings(
   api: KeychronRestoreAPI,
   rows: number,
   cols: number,
+  /** "row,col" positions that take no analog settings (five-way stick keys
+   *  and their direction subkeys): skipped like the Keychron Launcher's
+   *  profile import does. */
+  analogSkip: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   if (!data) return
 
@@ -383,7 +387,12 @@ export async function restoreKeychronSettings(
         const parsed: Array<{ r: number; c: number; cfg: Record<string, number> }> = []
         for (const [keyStr, cfg] of Object.entries(keyConfigs)) {
           const parts = keyStr.split(',').map(Number)
-          if (parts.length === 2 && parts[0] < rows && parts[1] < cols) {
+          if (
+            parts.length === 2 &&
+            parts[0] < rows &&
+            parts[1] < cols &&
+            !analogSkip.has(`${parts[0]},${parts[1]}`)
+          ) {
             parsed.push({ r: parts[0], c: parts[1], cfg })
           }
         }
@@ -405,14 +414,19 @@ export async function restoreKeychronSettings(
           const mostCommonKey = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]
           const [modeG, actPtG, sensG, rlsG] = mostCommonKey.split(',').map(Number)
 
-          // Apply globally
-          await api.keychronAnalogSetTravel(p, modeG, actPtG, sensG, rlsG, true)
+          // Apply globally, unless some keys must be left alone: the
+          // profile-wide setting would reach them too, so then every group
+          // is written per key.
+          const perKeyOnly = analogSkip.size > 0
+          if (!perKeyOnly) {
+            await api.keychronAnalogSetTravel(p, modeG, actPtG, sensG, rlsG, true)
+          }
 
           // Apply per-key overrides for keys that differ
           const overrideGroups: Record<string, Array<{ r: number; c: number }>> = {}
           for (const { r, c, cfg } of parsed) {
             const k = travelKey(cfg)
-            if (k !== mostCommonKey) {
+            if (perKeyOnly || k !== mostCommonKey) {
               if (!overrideGroups[k]) overrideGroups[k] = []
               overrideGroups[k].push({ r, c })
             }

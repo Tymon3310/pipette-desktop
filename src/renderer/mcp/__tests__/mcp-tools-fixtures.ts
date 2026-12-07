@@ -278,6 +278,6 @@ export function keychronKeyboardState(): KeyboardState {
 export function keychronAnswers(): Record<string, unknown> {
   return {
     keychronAnalogReload: analogState(),
-    keychronAnalogGetCalibrationState: { calibrated: 1, state: 0 },
+    keychronAnalogGetCalibrationState: { calibrated: 1, state: 0, calibratedRows: [] },
   }
 }

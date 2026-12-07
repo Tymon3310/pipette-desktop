@@ -4,9 +4,10 @@
 // missing-key-label dialog, the ja-removed banner, Keychron modals and the
 // approval of MCP writes. Split out of App.tsx (Task-split-app-tsx).
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { UnlockDialog } from './editors/UnlockDialog'
+import { skipCalibrationPositions } from '../../shared/keychron-analog-keys'
 import { ModalCloseButton } from './editors/ModalCloseButton'
 import { RGBConfigurator } from './editors/RGBConfigurator'
 import { ComboPanelModal } from './editors/ComboPanelModal'
@@ -93,6 +94,10 @@ export function AppModals({
   const { setPollSuspended } = device
   const { setShowUnlockDialog, setUnlockMacroWarning } = editorUI
   const { rejectPendingUnlock } = keyboard
+  const skipCalibrationKeys = useMemo(
+    () => skipCalibrationPositions(keyboard.definition),
+    [keyboard.definition],
+  )
 
   // Closes the unlock dialog without an unlock: its disconnect path, and an
   // MCP write that stopped waiting for the unlock (unlock-gate.ts).
@@ -339,6 +344,8 @@ export function AppModals({
             cols={keyboard.cols}
             keymap={keyboard.keymap}
             defaultLayer={keyboard.keychron?.defaultLayer ?? 0}
+            layoutOptions={decodedLayoutOptions}
+            skipCalibrationKeys={skipCalibrationKeys}
           />
         </KeychronModalShell>
       )}

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // @vitest-environment jsdom
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { KeychronAnalog } from '../KeychronAnalog'
 import type { KeychronAnalogState } from '../../../../shared/types/keychron'
 import type { KleKey } from '../../../../shared/kle/types'
@@ -214,6 +214,119 @@ describe('KeychronAnalog', () => {
         3, // globalRlsSens
         true, // entire
       )
+    })
+  })
+  describe('five-way stick, DKS slots and calibration (Launcher 2026-12 rules)', () => {
+    // 0,0 and 0,1 are analog keys; 0,2 is a five-way stick with directions on row 1.
+    const stickKeys: KleKey[] = [
+      ...mockKeys,
+      { ...KEY_DEFAULTS, x: 2, row: 0, col: 2, stick: true, subkey: [[1, 0], [1, 1], [1, 2], [1, 3]] },
+    ]
+    const dksCfg = (slot: number) => ({
+      mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 1, advModeData: slot,
+    })
+    const plain = { mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 0, advModeData: 0 }
+    const okmc = mockAnalogState.profiles[0].okmcConfigs[0]
+    const withKeys = (okmcCount: number, keyConfigs: Array<[string, typeof plain]>): KeychronAnalogState => ({
+      ...mockAnalogState,
+      okmcCount,
+      profiles: [
+        { ...mockAnalogState.profiles[0], keyConfigs: new Map(keyConfigs), okmcConfigs: Array(okmcCount).fill(okmc) },
+        ...mockAnalogState.profiles.slice(1),
+      ],
+    })
+    const renderWith = (analog: KeychronAnalogState, skip?: ReadonlySet<string>) =>
+      render(
+        <KeychronAnalog
+          analog={analog}
+          keys={stickKeys}
+          rows={2}
+          cols={4}
+          keymap={mockKeymap}
+          defaultLayer={0}
+          skipCalibrationKeys={skip}
+        />,
+      )
+
+    it('applies "all keys" travel per key, leaving the stick out', async () => {
+      renderWith(mockAnalogState)
+      fireEvent.click(screen.getByRole('button', { name: 'Apply to All Keys' }))
+      await waitFor(() => {
+        expect(window.vialAPI.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 20, 3, 3, false, [0b011, 0])
+      })
+    })
+
+    it('gives each key its own DKS slot: its existing one, else the first free one', async () => {
+      renderWith(withKeys(3, [['0,0', dksCfg(1)], ['0,1', plain]]))
+      fireEvent.click(screen.getByRole('button', { name: 'DKS (OKMC)' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select All' }))
+      fireEvent.click(screen.getByRole('button', { name: /Assign DKS to Selected \(2\)/ }))
+      const set = window.vialAPI.keychronAnalogSetAdvanceModeDks as ReturnType<typeof vi.fn>
+      await waitFor(() => expect(set).toHaveBeenCalledTimes(2))
+      const slotOf = (row: number, col: number) => set.mock.calls.find((c) => c[1] === row && c[2] === col)?.[3]
+      expect(slotOf(0, 0)).toBe(1)
+      expect(slotOf(0, 1)).toBe(0)
+      expect(set.mock.calls.some((c) => c[2] === 2)).toBe(false)
+    })
+
+    it('reports "space full" and writes nothing when no DKS slot is free', async () => {
+      renderWith(withKeys(1, [['0,0', dksCfg(0)], ['0,1', plain]]))
+      fireEvent.click(screen.getByRole('button', { name: 'DKS (OKMC)' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Select All' }))
+      fireEvent.click(screen.getByRole('button', { name: /Assign DKS to Selected/ }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Space full/)
+      expect(window.vialAPI.keychronAnalogSetAdvanceModeDks).not.toHaveBeenCalled()
+    })
+
+    describe('calibration', () => {
+      beforeEach(() => vi.useFakeTimers())
+      afterEach(() => vi.useRealTimers())
+
+      const runCalibration = async (calibratedRows: number[], skip?: ReadonlySet<string>) => {
+        const start = vi.fn().mockResolvedValue(true)
+        window.vialAPI = {
+          ...window.vialAPI,
+          keychronAnalogStartCalibration: start,
+          keychronAnalogGetCalibrationState: vi.fn().mockResolvedValue({ calibrated: 1, state: 3, calibratedRows }),
+        } as unknown as typeof window.vialAPI
+        renderWith(mockAnalogState, skip)
+        fireEvent.click(screen.getByRole('button', { name: 'Calibration' }))
+        await act(async () => {
+          fireEvent.click(screen.getByRole('button', { name: 'Start Calibration' }))
+        })
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(500)
+        })
+        return start
+      }
+
+      it('saves and exits once every real key reports calibrated (stick ignored)', async () => {
+        const start = await runCalibration([0b011])
+        expect(screen.getByTestId('calib-progress')).toHaveTextContent('2 of 2 keys calibrated')
+        expect(start).not.toHaveBeenCalledWith(4)
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4100)
+        })
+        expect(start).toHaveBeenCalledWith(4) // CALIB_SAVE_AND_EXIT
+      })
+
+      it('ignores skipCalibrationKeys and keeps waiting for the other keys', async () => {
+        const start = await runCalibration([0b001], new Set(['0,1']))
+        expect(screen.getByTestId('calib-progress')).toHaveTextContent('1 of 1 keys calibrated')
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(4100)
+        })
+        expect(start).toHaveBeenCalledWith(4)
+      })
+
+      it('does not finish while a real key is missing', async () => {
+        const start = await runCalibration([0b001])
+        expect(screen.getByTestId('calib-progress')).toHaveTextContent('1 of 2 keys calibrated')
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(6000)
+        })
+        expect(start).not.toHaveBeenCalledWith(4)
+      })
     })
   })
 })

@@ -237,6 +237,7 @@ describe('useKeyboardPersistence', () => {
       window.vialAPI,
       2,
       2,
+      new Set(),
     )
     expect(window.vialAPI.keychronReload).toHaveBeenCalled()
     expect(saveLayerNames).toHaveBeenCalledWith(['Saved Base', 'Saved Fn'])
@@ -406,6 +407,7 @@ describe('useKeyboardPersistence', () => {
       window.vialAPI,
       2,
       2,
+      new Set(),
     )
     expect(window.vialAPI.keychronReload).toHaveBeenCalled()
     expect(stateRef.current.keychron).toEqual(reloadedKeychron)

@@ -45,7 +45,7 @@ import { runApprovedWrite } from '../run-approved-write'
 import { asArgs, optionalBool, optionalInt, optionalString, type Args } from './args'
 import { requireWriter, type McpKeyboardActions, type McpToolContext } from './context'
 import { parseKeycode } from './keycode-ids'
-import { EFFECT_MIXED_RGB, EFFECT_PER_KEY_RGB, ledPositions, mm, rateOptions, readAnalog, snapKeyId } from './keychron'
+import { EFFECT_MIXED_RGB, EFFECT_PER_KEY_RGB, ledPositions, mm, rateOptions, readAnalog, snapKeyId, stickFreeTravelKeys, stickKeysOf } from './keychron'
 import { LIGHTING_KEYS } from './lighting-write'
 
 /** Tells App that an MCP write changed Keychron values an open Keychron
@@ -606,6 +606,7 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
       keys = listed.map((item, i) => {
         const prefix = `travel.keys[${i}]`
         const { row: r, col: c } = keyPos(item, prefix, state.rows, state.cols)
+        if (stickKeysOf(state).has(`${r},${c}`)) throw new Error(`${prefix}: ${r},${c} is a five-way stick key, which takes no travel`)
         if (r >= TRAVEL_MASK_ROWS || c >= TRAVEL_MASK_COLS) {
           throw new Error(`${prefix}: Pipette sets the travel of single keys only in rows 0-${TRAVEL_MASK_ROWS - 1} and columns 0-${TRAVEL_MASK_COLS - 1}; set every key instead (leave out travel.keys)`)
         }
@@ -613,7 +614,7 @@ function parseAnalog(args: Args, state: KeyboardState, analog: KeychronAnalogSta
       })
     } else if (mode === AKM_GLOBAL) {
       throw new Error('travel.mode global puts listed keys back to the profile setting: give travel.keys')
-    }
+    } else if (stickKeysOf(state).size > 0) keys = stickFreeTravelKeys(state, TRAVEL_MASK_ROWS, TRAVEL_MASK_COLS)
     // Defaults as the HE editor starts with (0.3 mm); unused outside rapid trigger.
     target.travel = { mode, act, sens: sens ?? 3, rls: rls ?? 3, keys: keys ? [...new Set(keys)] : null }
     given = true

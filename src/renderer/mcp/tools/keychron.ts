@@ -10,6 +10,9 @@
 // A keyboard without the Keychron protocol answers { supported: false }
 // rather than an error, so a client can ask any keyboard.
 
+import { analogKeyPositions, skipCalibrationPositions, stickPositions } from '../../../shared/keychron-analog-keys'
+import { filterVisibleKeys, repositionLayoutKeys } from '../../../shared/kle/filter-keys'
+import { decodeLayoutOptions } from '../../../shared/kle/layout-options'
 import {
   AKM_MODE_NAMES,
   DEBOUNCE_TYPE_NAMES,
@@ -259,6 +262,43 @@ function profileView(profile: AnalogProfile, index: number, protocol: number, st
   }
 }
 
+/** Five-way stick positions of the layout (no travel or rapid trigger). */
+export function stickKeysOf(state: KeyboardState): Set<string> {
+  return stickPositions(state.layout?.keys ?? [])
+}
+
+/** Every key a travel write without travel.keys sets when the layout has
+ *  five-way stick keys: the profile-wide setting would reach the stick too,
+ *  so the Launcher writes the other keys of the layout one by one. */
+export function stickFreeTravelKeys(state: KeyboardState, maxRows: number, maxCols: number): string[] {
+  const labels = state.definition?.layouts?.labels
+  const options = labels ? decodeLayoutOptions(state.layoutOptions, labels) : new Map<number, number>()
+  const keys = analogKeyPositions(filterVisibleKeys(repositionLayoutKeys(state.layout?.keys ?? [], options), options))
+  const outside = keys.find((pos) => {
+    const [r, c] = pos.split(',').map(Number)
+    return r >= maxRows || c >= maxCols
+  })
+  if (outside) {
+    throw new Error(`this layout has five-way stick keys, so every other key is set one by one, but key ${outside} is outside rows 0-${maxRows - 1} / columns 0-${maxCols - 1}`)
+  }
+  return keys
+}
+
+/** Five-way stick positions (no travel, rapid trigger, DKS or calibration)
+ *  and the definition's skipCalibrationKeys, when the layout has any. */
+function analogLayoutNotes(state: KeyboardState) {
+  const stick = [...stickPositions(state.layout?.keys ?? [])]
+  const skip = [...skipCalibrationPositions(state.definition)]
+  const toPos = (pos: string) => {
+    const [row, col] = pos.split(',').map(Number)
+    return { row, col }
+  }
+  return {
+    ...(stick.length ? { stickKeys: stick.map(toPos) } : {}),
+    ...(skip.length ? { skipCalibrationKeys: skip.map(toPos) } : {}),
+  }
+}
+
 /** Reads the analog state from the keyboard; null when it has none. */
 export async function readAnalog(state: KeyboardState): Promise<KeychronAnalogState | null> {
   const analog = await window.vialAPI.keychronAnalogReload(state.rows, state.cols)
@@ -291,6 +331,7 @@ export async function getKeychronAnalog(args: unknown, context: McpToolContext):
       typing: (analog.gameControllerMode & GC_MASK_TYPING) !== 0,
     },
     calibration: calibration ? { calibrated: calibration.calibrated, state: calibration.state } : null,
+    ...analogLayoutNotes(state),
     modes: Object.entries(AKM_MODE_NAMES).map(([value, name]) => ({ value: Number(value), name })),
     socdTypes: Object.entries(SOCD_TYPE_NAMES).map(([value, name]) => ({ value: Number(value), name })),
     profile: profileView(analog.profiles[shown], shown, state.vialProtocol, state),

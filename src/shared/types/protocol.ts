@@ -30,6 +30,8 @@ export interface KeyboardDefinition {
   vial?: { midi?: string }
   /** QMK dynamic_keymap config — layer_count overrides dummy layer count (default: 4) */
   dynamic_keymap?: { layer_count?: number }
+  /** Keychron: keys that never report calibrated (five-way stick etc.) */
+  skipCalibrationKeys?: [number, number][]
 }
 
 /** Tap Dance entry */

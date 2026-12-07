@@ -2,6 +2,7 @@
 // In-browser implementation of VialAPI for Pipette Web
 
 import type { VialAPI, TrayStatus } from '../shared/types/vial-api'
+import type { KeychronCalibrationState } from '../shared/types/keychron'
 import type { DeviceInfo, KeyboardDefinition, KeyboardId, ProbeResult } from '../shared/types/protocol'
 import * as protocol from '../tauri-shim/protocol'
 import * as keychronProtocol from '../tauri-shim/keychron-protocol'
@@ -175,7 +176,7 @@ function createWebMembers(): Partial<VialAPI> {
       keychronProtocol.getKeychronAnalogProfileRaw(profile, offset, size),
     keychronAnalogStartCalibration: (calibType: number): Promise<boolean> =>
       keychronProtocol.startKeychronCalibration(calibType),
-    keychronAnalogGetCalibrationState: (): Promise<{ calibrated: number; state: number } | null> =>
+    keychronAnalogGetCalibrationState: (): Promise<KeychronCalibrationState | null> =>
       keychronProtocol.getKeychronCalibrationState(),
     keychronAnalogGetRealtimeTravel: (row: number, col: number): Promise<{ row: number; col: number; travelMm: number; travelRaw: number; value: number; zero: number; full: number; state: number } | null> =>
       keychronProtocol.getKeychronRealtimeTravel(row, col),
