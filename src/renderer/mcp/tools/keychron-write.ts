@@ -31,6 +31,7 @@ import {
 import { VIALRGB_EFFECTS } from '../../../shared/constants/lighting'
 import { isCurveOrdered, MAX_ACTUATION, PROFILE_NAME_MAX_BYTES } from '../../../shared/keychron-analog-limits'
 import { travelRowMask } from '../../../shared/keychron-analog-keys'
+import { mixedRgbEffectName, mixedVialRgbToQmk } from '../../../shared/keychron-mixed-rgb'
 import { serializeKeychronState } from '../../../shared/keychron-serialize'
 import type {
   AnalogKeyConfig,
@@ -423,10 +424,9 @@ function parseRgb(args: Args, state: KeyboardState, current: RgbTarget): RgbTarg
       const slots = next.effects[region]
       if (!slots || slots.length === 0) throw new Error(`${prefix}: region ${region} has no effect slots`)
       const slot = need(optionalInt(item, `${prefix}.slot`, 0, slots.length - 1), `${prefix}.slot`)
-      const effect = byte(item, `${prefix}.effect`)
-      if (effect !== undefined && effect !== 0 && !VIALRGB_EFFECTS.some((e) => e.index === effect)) {
-        throw new Error(`${prefix}.effect ${effect} is not a VialRGB effect (0 disables the slot)`)
-      }
+      const vialEffect = byte(item, `${prefix}.effect`)
+      const effect = vialEffect === undefined ? undefined : mixedVialRgbToQmk(vialEffect, state.vialRGBSupported)
+      if (effect === null) throw new Error(`${prefix}.effect ${vialEffect} is not a VialRGB effect this keyboard has (0 disables the slot)`)
       const old = slots[slot]
       slots[slot] = {
         effect: effect ?? old.effect,
@@ -454,7 +454,7 @@ function rgbSections(state: KeyboardState, a: RgbTarget, b: RgbTarget): Section[
     ...row('OS indicators', indicator(a.indicator), indicator(b.indicator)),
   ]
   const colors = b.colors.flatMap((c, led) => row(ledLabel(led), (a.colors[led] ?? []).join(','), c.join(',')))
-  const effect = (e: MixedRGBEffect | undefined) => (e ? `${e.effect === 0 ? 'Disabled' : VIALRGB_EFFECTS.find((x) => x.index === e.effect)?.name ?? e.effect}; ${e.hue},${e.sat}; speed ${e.speed}; ${e.time} ms` : '')
+  const effect = (e: MixedRGBEffect | undefined) => (e ? `${mixedRgbEffectName(e.effect, state.vialRGBSupported)}; ${e.hue},${e.sat}; speed ${e.speed}; ${e.time} ms` : '')
   const mixed: McpValueChange[] = [
     ...b.regions.flatMap((region, led) => row(`${ledLabel(led)} region`, a.regions[led] === undefined ? '' : String(a.regions[led]), String(region))),
     ...b.effects.flatMap((slots, region) => slots.flatMap((e, slot) => row(`region ${region} slot ${slot}`, effect(a.effects[region]?.[slot]), effect(e)))),

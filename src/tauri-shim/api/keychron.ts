@@ -21,7 +21,7 @@ export interface KeychronDfuResult {
 }
 
 export const keychronApi = {
-  keychronReload: () => keychron.reloadKeychron(),
+  keychronReload: (rows, cols) => keychron.reloadKeychron(rows, cols),
   keychronSetDebounce: (type, time) => keychron.setKeychronDebounce(type, time),
   keychronSetNkro: (enabled) => keychron.setKeychronNkro(enabled),
   keychronSetReportRate: (rate) => keychron.setKeychronReportRate(rate),

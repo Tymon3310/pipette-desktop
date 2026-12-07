@@ -25,6 +25,8 @@ import {
   setKeychronPollRateV2,
   getKeychronSnapClickInfo,
   getKeychronSnapClickEntries,
+  getKeychronLedMatrix,
+  getKeychronPerKeyColors,
   setKeychronSnapClick,
   saveKeychronSnapClick,
   getKeychronWirelessLpm,
@@ -504,13 +506,14 @@ describe('Keychron Protocol — Wireless LPM', () => {
 describe('Keychron Protocol — RGB', () => {
   describe('getKeychronRGBProtocolVersion', () => {
     it('sends [0xA8, 0x01] and returns version', async () => {
-      mockSendReceive.mockResolvedValueOnce(resp(0xa8, 0x01, 0x02))
+      // data[2] is the status, the version is LE16 after it (keychron_rgb.c)
+      mockSendReceive.mockResolvedValueOnce(resp(0xa8, 0x01, 0x00, 0x02, 0x01))
 
       const version = await getKeychronRGBProtocolVersion()
 
       expect(sentPacket()[0]).toBe(0xa8)
       expect(sentPacket()[1]).toBe(0x01)
-      expect(version).toBe(2)
+      expect(version).toBe(0x0102)
     })
 
     it('returns 0 on failure', async () => {
@@ -774,6 +777,38 @@ describe('Keychron Protocol — Analog Matrix', () => {
       mockSendReceive.mockResolvedValueOnce(resp(0xa9, 0x15, 0x00))
       expect(await setKeychronAnalogAdvanceModeGamepad(0, 1, 2, 7)).toBe(true)
       expect(Array.from(sentPacket().slice(0, 7))).toEqual([0xa9, 0x15, 0, 2, 1, 2, 7])
+    })
+  })
+
+  describe('getKeychronLedMatrix', () => {
+    it('maps only real columns and rows, so no phantom LED 0 entries', async () => {
+      // 2 x 3 matrix; the firmware echoes the request past MATRIX_COLS
+      mockSendReceive.mockResolvedValueOnce(resp(0xa8, 0x06, 0x00, 5, 0xff, 7, 0, 0, 0))
+      mockSendReceive.mockResolvedValueOnce(resp(0xa8, 0x06, 0x00, 0, 1, 2, 0, 0, 0))
+      const m = await getKeychronLedMatrix(8, 2, 3)
+      expect([...m]).toEqual([['0,0', 5], ['0,2', 7], ['1,0', 0], ['1,1', 1], ['1,2', 2]])
+      expect(mockSendReceive).toHaveBeenCalledTimes(2)
+    })
+
+    it('maps nothing without the matrix size', async () => {
+      expect((await getKeychronLedMatrix(8)).size).toBe(0)
+      expect(mockSendReceive).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('batch reads that fail', () => {
+    it('keep later Snap Click entries and LED colors at their index', async () => {
+      mockSendReceive.mockResolvedValueOnce(resp(0xff)) // entries 0-7 fail
+      mockSendReceive.mockResolvedValueOnce(resp(0xa7, 0x08, 0x00, 1, 4, 7)) // entry 8
+      const entries = await getKeychronSnapClickEntries(9)
+      expect(entries).toHaveLength(9)
+      expect(entries[8]).toEqual({ type: 1, key1: 4, key2: 7 })
+
+      mockSendReceive.mockResolvedValueOnce(resp(0xff)) // LEDs 0-8 fail
+      mockSendReceive.mockResolvedValueOnce(resp(0xa8, 0x09, 0x00, 10, 20, 30)) // LED 9
+      const colors = await getKeychronPerKeyColors(10)
+      expect(colors).toHaveLength(10)
+      expect(colors[9]).toEqual([10, 20, 30])
     })
   })
 

@@ -511,7 +511,7 @@ export function App() {
               keychronSupported={keychronSupported}
               isBridge={isBridge}
               onOpenKeychron={keychronSupported ? () => { keyboard.refreshKeychron(); setShowKeychronModal(true) } : undefined}
-              onOpenKeychronRgb={(keyboard.keychron?.hasRgb && keyboard.keychron.rgb) ? () => setShowKeychronRgbModal(true) : undefined}
+              onOpenKeychronRgb={(keyboard.keychron?.hasRgb && keyboard.keychron.rgb) ? () => { void keyboard.refreshKeychron().finally(() => setShowKeychronRgbModal(true)) } : undefined}
               onOpenKeychronFlasher={keychronSupported && !isBridge ? () => setShowKeychronFlasherModal(true) : undefined}
               onOpenKeychronAnalog={keyboard.keychron?.hasAnalog ? handleOpenKeychronAnalog : undefined}
               onOpenKeychronSocd={keyboard.keychron?.hasSnapClick ? () => setShowKeychronSocdModal(true) : undefined}

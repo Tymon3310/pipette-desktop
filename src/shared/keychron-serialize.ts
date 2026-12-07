@@ -7,7 +7,7 @@
  * All keys use snake_case to match vial-gui's Python naming convention.
  */
 
-import type { KeychronState } from '../shared/types/keychron'
+import type { KeychronState, MixedRGBEffect } from '../shared/types/keychron'
 import { AKM_DKS, AKM_GAMEPAD, AKM_GLOBAL, AKM_TOGGLE } from './constants/keychron'
 import { MAX_ACTUATION } from './keychron-analog-limits'
 import { okmcActionsFromFile, okmcActionsToFile, packOkmcActions } from './keychron-okmc'
@@ -20,6 +20,14 @@ import { okmcActionsFromFile, okmcActionsToFile, packOkmcActions } from './keych
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function pick(obj: any, snakeKey: string, camelKey: string): unknown {
   return obj[snakeKey] ?? obj[camelKey]
+}
+
+/** A Mixed RGB effect slot from a .vil file, in either shape. */
+function mixedEffectFromFile(e: unknown): MixedRGBEffect {
+  const n = (v: unknown, d = 0) => (typeof v === 'number' ? v : d)
+  if (Array.isArray(e)) return { effect: n(e[0]), hue: n(e[1]), sat: n(e[2]), speed: n(e[3]), time: n(e[4]) }
+  const o = (e ?? {}) as Record<string, unknown>
+  return { effect: n(o.effect), hue: n(o.hue), sat: n(o.sat), speed: n(o.speed, 128), time: n(o.time) }
 }
 
 /** Logs a write the keyboard refused; restore carries on with the rest. */
@@ -97,8 +105,9 @@ export function serializeKeychronState(
     }
     if (rgb.mixedRGBLayers > 0) {
       rgbData.mixed_rgb_regions = rgb.mixedRGBRegions
+      // vial-gui's shape: {effect, hue, sat, speed, time} per slot
       rgbData.mixed_rgb_effects = rgb.mixedRGBEffects.map((layer) =>
-        layer.map((e) => [e.effect, e.hue, e.sat, e.speed, e.time]),
+        layer.map((e) => ({ effect: e.effect, hue: e.hue, sat: e.sat, speed: e.speed, time: e.time })),
       )
     }
     data.rgb = rgbData
@@ -184,6 +193,8 @@ export interface KeychronRestoreAPI {
   ): Promise<void>
   keychronSaveRGB(): Promise<void>
   setVialRGBMode(mode: number, speed: number, h: number, s: number, v: number): Promise<void>
+  /** Stores the VialRGB mode (setVialRGBMode does not) */
+  saveLighting?(): Promise<void>
   keychronAnalogSetProfileName(profile: number, name: string): Promise<boolean>
   keychronAnalogSetTravel(
     profile: number,
@@ -335,27 +346,28 @@ export async function restoreKeychronSettings(
 
     // Mixed RGB regions
     if (rgb.mixed_rgb_regions && state.rgb && state.rgb.mixedRGBLayers > 0) {
-      let regions = rgb.mixed_rgb_regions as number[]
-      const ledCount = state.rgb.ledCount
-      regions = regions.slice(0, ledCount)
+      // The firmware refuses a whole batch holding a region it does not have
+      const layers = state.rgb.mixedRGBLayers
+      const regions = (rgb.mixed_rgb_regions as number[])
+        .slice(0, state.rgb.ledCount)
+        .map((r) => (Number.isInteger(r) && r >= 0 && r < layers ? r : 0))
       await api.keychronSetMixedRGBRegions(0, regions)
     }
 
     // Mixed RGB effects
     if (rgb.mixed_rgb_effects && state.rgb && state.rgb.mixedRGBLayers > 0) {
-      const layerEffects = rgb.mixed_rgb_effects as number[][][]
+      const layerEffects = rgb.mixed_rgb_effects as unknown[][]
       for (
         let region = 0;
         region < layerEffects.length && region < state.rgb.mixedRGBLayers;
         region++
       ) {
-        const effects = layerEffects[region].map((e: number[]) => ({
-          effect: e[0] ?? 0,
-          hue: e[1] ?? 0,
-          sat: e[2] ?? 0,
-          speed: e[3] ?? 0,
-          time: e[4] ?? 0,
-        }))
+        // vial-gui's {effect, hue, sat, speed, time} dicts, or older
+        // Pipette [effect, hue, sat, speed, time] arrays; the firmware
+        // refuses writes past EFFECTS_PER_LAYER
+        const effects = (layerEffects[region] ?? [])
+          .slice(0, state.rgb.mixedRGBEffectsPerLayer)
+          .map((e) => mixedEffectFromFile(e))
         await api.keychronSetMixedRGBEffects(region, 0, effects)
       }
     }
@@ -370,6 +382,8 @@ export async function restoreKeychronSettings(
       const speed = (rgb.vialrgb_speed as number) ?? 128
       const hsv = (rgb.vialrgb_hsv as number[]) ?? [0, 255, 255]
       await api.setVialRGBMode(mode, speed, hsv[0], hsv[1], hsv[2])
+      // VialRGB mode writes are not stored by themselves
+      await api.saveLighting?.()
     }
   }
 

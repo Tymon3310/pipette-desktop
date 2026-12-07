@@ -98,7 +98,7 @@ export function useKeyboard() {
 
   const refreshKeychron = useCallback(async () => {
     try {
-      const kcState = await window.vialAPI.keychronReload()
+      const kcState = await window.vialAPI.keychronReload(stateRef.current.rows, stateRef.current.cols)
       if (kcState) {
         setState((s) => ({ ...s, keychron: kcState as KeychronState }))
       }

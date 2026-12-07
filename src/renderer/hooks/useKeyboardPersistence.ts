@@ -261,9 +261,17 @@ export function useKeyboardPersistence(
             stateRef.current.cols,
             stickPositions(stateRef.current.layout?.keys ?? []),
           )
-          const kcState = await api.keychronReload()
+          const kcState = await api.keychronReload(stateRef.current.rows, stateRef.current.cols)
           if (kcState) {
             setState((s) => ({ ...s, keychron: kcState as KeychronState }))
+          }
+          // The restore may have set the VialRGB mode: show it, so the next
+          // lighting edit does not write the old one back
+          if (stateRef.current.vialRGBSupported.length > 0) {
+            const mode = await api.getVialRGBMode()
+            setState((s) => ({
+              ...s, vialRGBMode: mode.mode, vialRGBSpeed: mode.speed, vialRGBHue: mode.hue, vialRGBSat: mode.sat, vialRGBVal: mode.val,
+            }))
           }
         } catch (err) {
           console.error('[KB] Keychron settings restore failed:', err)

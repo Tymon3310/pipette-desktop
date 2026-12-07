@@ -221,6 +221,8 @@ describe('set_keychron_rgb', () => {
     expect(api.keychronSetMixedRGBRegions).toHaveBeenCalledWith(0, [1, 0, 1, 1])
     expect(api.keychronSetMixedRGBEffects).toHaveBeenCalledTimes(1)
     expect((api.keychronSetMixedRGBEffects.mock.calls[0] as unknown[])[0]).toBe(1)
+    // Slots hold the board's QMK effect number: VialRGB 2 (Solid Color) is QMK 1
+    expect(((api.keychronSetMixedRGBEffects.mock.calls[0] as unknown[])[2] as { effect: number }[])[1].effect).toBe(1)
     expect(api.keychronSaveRGB).toHaveBeenCalledTimes(1)
     expect(h.actions.setVialRGB).toHaveBeenCalledWith(48, 10, 20, 30, 40)
     expect(api.saveLighting).toHaveBeenCalledTimes(1)

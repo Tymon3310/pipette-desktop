@@ -2,7 +2,7 @@
 // @vitest-environment jsdom
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { KeychronRGB } from '../KeychronRGB'
 import type { KeychronRGBState } from '../../../../shared/types/keychron'
 import type { KleKey } from '../../../../shared/kle/types'
@@ -156,5 +156,39 @@ describe('KeychronRGB', () => {
 
     fireEvent.change(screen.getByTestId('keychron-rgb-mode'), { target: { value: '48' } })
     expect(onSetMode).toHaveBeenCalledWith(48)
+  })
+  it('offers mixed effects by the QMK number the firmware stores and writes each edit once', () => {
+    const setEffects = vi.fn().mockResolvedValue(true)
+    window.vialAPI = { ...window.vialAPI, keychronSetMixedRGBEffects: setEffects } as unknown as typeof window.vialAPI
+    render(
+      <KeychronRGB
+        rgb={mockRgbState}
+        ledMatrix={mockLedMatrix}
+        keys={mockKeys}
+        vialRGBMode={49}
+        vialRGBSpeed={128}
+        vialRGBHue={0}
+        vialRGBSat={255}
+        vialRGBVal={255}
+        vialRGBMaxBrightness={255}
+        vialRGBSupported={[0, 2, 6, 49]}
+        onSetVialRGBMode={vi.fn()}
+        onSetVialRGBSpeed={vi.fn()}
+        onSetVialRGBColor={vi.fn()}
+        onSetVialRGBBrightness={vi.fn()}
+      />,
+    )
+    // Slot 0 of region 0 holds QMK effect 1: Solid Color (VialRGB 2) on this board
+    const select = screen
+      .getAllByRole('combobox')
+      .find((el) => within(el).queryByRole('option', { name: 'Breathing' }) && (el as HTMLSelectElement).value === '1')!
+    expect(within(select).getAllByRole('option').map((o) => [(o as HTMLOptionElement).value, o.textContent])).toEqual([
+      ['0', 'Disabled'],
+      ['1', 'Solid Color'],
+      ['2', 'Breathing'],
+    ])
+    fireEvent.change(select, { target: { value: '2' } })
+    expect(setEffects).toHaveBeenCalledTimes(1)
+    expect(setEffects.mock.calls[0][2][0]).toMatchObject({ effect: 2 })
   })
 })

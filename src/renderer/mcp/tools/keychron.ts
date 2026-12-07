@@ -25,7 +25,7 @@ import {
   SNAP_CLICK_TYPE_NAMES,
   SOCD_TYPE_NAMES,
 } from '../../../shared/constants/keychron'
-import { VIALRGB_EFFECTS } from '../../../shared/constants/lighting'
+import { mixedQmkToVialRgb, mixedRgbEffectName } from '../../../shared/keychron-mixed-rgb'
 import type { AnalogProfile, KeychronAnalogState, KeychronState } from '../../../shared/types/keychron'
 import type { KeyboardState } from '../../hooks/keyboard-types'
 import { asArgs, optionalInt } from './args'
@@ -171,7 +171,6 @@ export function getKeychronRgb(_args: unknown, context: McpToolContext): unknown
     const [row, col] = pos.split(',').map(Number)
     return { row, col }
   }
-  const effectName = (index: number) => VIALRGB_EFFECTS.find((e) => e.index === index)?.name ?? null
   const result: Record<string, unknown> = {
     supported: true,
     hasRgb: true,
@@ -208,8 +207,10 @@ export function getKeychronRgb(_args: unknown, context: McpToolContext): unknown
         region,
         slots: slots.map((e, slot) => ({
           slot,
-          effect: e.effect,
-          effectName: e.effect === 0 ? 'Disabled' : effectName(e.effect),
+          // Slots store QMK effect numbers; `effect` is the VialRGB ID
+          effect: mixedQmkToVialRgb(e.effect, state.vialRGBSupported),
+          qmkEffect: e.effect,
+          effectName: mixedRgbEffectName(e.effect, state.vialRGBSupported),
           hue: e.hue,
           saturation: e.sat,
           speed: e.speed,

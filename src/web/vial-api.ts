@@ -125,7 +125,7 @@ function createWebMembers(): Partial<VialAPI> {
     getMatrixState: (): Promise<number[]> => protocol.getMatrixState(),
 
     // --- Keychron Protocol ---
-    keychronReload: (): Promise<unknown> => keychronProtocol.reloadKeychron(),
+    keychronReload: (rows?: number, cols?: number): Promise<unknown> => keychronProtocol.reloadKeychron(rows, cols),
     keychronSetDebounce: (type: number, time: number): Promise<boolean> =>
       keychronProtocol.setKeychronDebounce(type, time),
     keychronSetNkro: (enabled: boolean): Promise<boolean> =>

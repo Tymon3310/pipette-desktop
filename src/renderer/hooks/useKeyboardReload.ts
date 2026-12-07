@@ -314,7 +314,7 @@ export function useKeyboardReload(
 
       // Phase 10: Keychron state
       try {
-        const kcState = await api.keychronReload()
+        const kcState = await api.keychronReload(newState.rows, newState.cols)
         if (kcState) {
           newState.keychron = kcState as import('../../shared/types/keychron').KeychronState
         }

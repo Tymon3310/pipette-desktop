@@ -148,7 +148,8 @@ export interface VialAPI {
   getMatrixState(): Promise<number[]>
 
   // Keychron
-  keychronReload(): Promise<unknown>
+  /** rows/cols: the matrix size, for the LED index map */
+  keychronReload(rows?: number, cols?: number): Promise<unknown>
   keychronSetDebounce(type: number, time: number): Promise<boolean>
   keychronSetNkro(enabled: boolean): Promise<boolean>
   keychronSetReportRate(rate: number): Promise<boolean>

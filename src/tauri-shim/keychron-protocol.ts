@@ -406,6 +406,9 @@ export async function getKeychronSnapClickEntries(count: number): Promise<SnapCl
           key2: resp[offset + 2],
         })
       }
+    } else {
+      // Keep later entries at their index
+      for (let i = 0; i < batchSize; i++) entries.push({ type: 0, key1: 0, key2: 0 })
     }
     idx += batchSize
   }
@@ -476,8 +479,9 @@ export async function setKeychronWirelessLpm(
 /** Get RGB protocol version. */
 export async function getKeychronRGBProtocolVersion(): Promise<number> {
   const resp = await sendReceive(cmd(KC_KEYCHRON_RGB, RGB_GET_PROTOCOL_VER))
-  if (resp[0] === KC_KEYCHRON_RGB && resp[1] === RGB_GET_PROTOCOL_VER) {
-    return resp[2]
+  // data[2] is the status; the version is LE16 after it (keychron_rgb.c)
+  if (resp[0] === KC_KEYCHRON_RGB && resp[1] === RGB_GET_PROTOCOL_VER && resp[2] === KC_SUCCESS) {
+    return resp[3] | (resp[4] << 8)
   }
   return 0
 }
@@ -542,9 +546,12 @@ export async function getKeychronLedMatrix(
   cols?: number,
 ): Promise<Map<string, number>> {
   const matrix = new Map<string, number>()
-  // Need rows/cols to query per-row. If not provided, use sensible max.
-  const maxRows = rows ?? 8
-  const maxCols = cols ?? 24
+  // The firmware only fills columns below MATRIX_COLS (the rest echo the
+  // request's zero padding, i.e. LED 0) and lets row == MATRIX_ROWS read
+  // past its map: without the real size, nothing is mapped.
+  if (!rows || !cols) return matrix
+  const maxRows = rows
+  const maxCols = Math.min(cols, 24)
 
   for (let row = 0; row < maxRows; row++) {
     const colMask = (1 << maxCols) - 1
@@ -619,6 +626,9 @@ export async function getKeychronPerKeyColors(
         const offset = 3 + i * 3
         colors.push([resp[offset], resp[offset + 1], resp[offset + 2]])
       }
+    } else {
+      // Keep later LEDs at their index
+      for (let i = 0; i < batch; i++) colors.push([0, 0, 0])
     }
     idx += batch
   }
@@ -1382,7 +1392,7 @@ export async function setKeychronAnalogAdvanceModeToggle(
  *
  * This is the equivalent of vial-gui's ProtocolKeychron.reload_keychron().
  */
-export async function reloadKeychron(): Promise<KeychronState | null> {
+export async function reloadKeychron(rows?: number, cols?: number): Promise<KeychronState | null> {
   // Step 1: Check if this is a Keychron keyboard
   const protocolVersion = await getKeychronProtocolVersion()
   console.log("[KC] protocolVersion:", protocolVersion)
@@ -1501,7 +1511,7 @@ export async function reloadKeychron(): Promise<KeychronState | null> {
 
   // Batch 3: RGB (complex, many sub-commands, run after simple features)
   if (state.hasRgb) {
-    state.rgb = await reloadKeychronRGB()
+    state.rgb = await reloadKeychronRGB(rows, cols)
   }
 
   // Debug overrides
@@ -1563,7 +1573,7 @@ export async function reloadKeychron(): Promise<KeychronState | null> {
  * Reload Keychron RGB state.
  * Called as part of reloadKeychron() when RGB features are detected.
  */
-async function reloadKeychronRGB(): Promise<KeychronRGBState> {
+async function reloadKeychronRGB(rows?: number, cols?: number): Promise<KeychronRGBState> {
   const rgb: KeychronRGBState = {
     protocolVersion: 0,
     ledCount: 0,
@@ -1583,7 +1593,7 @@ async function reloadKeychronRGB(): Promise<KeychronRGBState> {
   rgb.perKeyRGBType = await getKeychronPerKeyRGBType()
 
   if (rgb.ledCount > 0) {
-    rgb.ledMatrix = await getKeychronLedMatrix(rgb.ledCount)
+    rgb.ledMatrix = await getKeychronLedMatrix(rgb.ledCount, rows, cols)
     rgb.perKeyColors = await getKeychronPerKeyColors(rgb.ledCount)
   }
 

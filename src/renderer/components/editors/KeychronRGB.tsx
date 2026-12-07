@@ -9,6 +9,7 @@ import type { KleKey } from '../../../shared/kle/types'
 import { PER_KEY_RGB_TYPE_NAMES, PER_KEY_RGB_SOLID } from '../../../shared/constants/keychron'
 import { VIALRGB_EFFECTS } from '../../../shared/constants/lighting'
 import { BTN_PRIMARY, BTN_SECONDARY } from '../../constants/ui-tokens'
+import { mixedRgbEffectOptions } from '../../../shared/keychron-mixed-rgb'
 
 // Keychron custom VialRGB effect IDs
 const EFFECT_PER_KEY_RGB = 48
@@ -97,6 +98,8 @@ export function KeychronRGB({
   const [indSat, setIndSat] = useState(rgb.osIndicatorConfig?.sat ?? 255)
   const [indVal, setIndVal] = useState(rgb.osIndicatorConfig?.val ?? 255)
   const [indMask, setIndMask] = useState(rgb.osIndicatorConfig?.disableMask ?? 0)
+  // Indicators the board has an LED for (an older reply without the mask: all)
+  const indAvailable = rgb.osIndicatorConfig?.availableMask || 0x07
 
   // Per-Key RGB state
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
@@ -122,7 +125,8 @@ export function KeychronRGB({
       setIndMask(mask)
       setIndHue(h)
       setIndSat(s)
-      setIndVal(v)
+      // The firmware raises a brightness below 128 to 128
+      setIndVal(Math.max(v, 128))
       await api.keychronSetIndicators(mask, h, s, v)
       scheduleSave()
     },
@@ -172,9 +176,6 @@ export function KeychronRGB({
     rgb.perKeyColors ?? [],
   )
 
-  useEffect(() => {
-    setLocalPerKeyColors(rgb.perKeyColors ?? [])
-  }, [rgb.perKeyColors])
 
   // Mixed RGB State
   const [selectedMixedKeys, setSelectedMixedKeys] = useState<Set<string>>(new Set())
@@ -229,6 +230,21 @@ export function KeychronRGB({
     return m
   })
 
+  // A new RGB state (the editor reopened after a refresh, an MCP write, a
+  // restore): show it, so the next edit does not write old values back.
+  useEffect(() => {
+    setLocalPerKeyColors(rgb.perKeyColors ?? [])
+    setLocalMixedRegions(rgb.mixedRGBRegions ?? [])
+    setLocalMixedEffects(new Map((rgb.mixedRGBEffects ?? []).map((effects, i) => [i, [...effects]])))
+    setPerKeyType(rgb.perKeyRGBType ?? PER_KEY_RGB_SOLID)
+    if (rgb.osIndicatorConfig) {
+      setIndMask(rgb.osIndicatorConfig.disableMask)
+      setIndHue(rgb.osIndicatorConfig.hue)
+      setIndSat(rgb.osIndicatorConfig.sat)
+      setIndVal(rgb.osIndicatorConfig.val)
+    }
+  }, [rgb])
+
   const sendMixedEffects = useCallback(
     async (regionIdx: number, slots: MixedRGBEffect[]) => {
       if (!api.keychronSetMixedRGBEffects) return
@@ -237,6 +253,21 @@ export function KeychronRGB({
     },
     [api, scheduleSave],
   )
+
+  // One slot edit: update the view and write the region's list once (not
+  // from inside a state updater, which React may run twice).
+  const updateMixedSlot = useCallback(
+    (region: number, slotIdx: number, fields: Partial<MixedRGBEffect>) => {
+      const slots = [...(localMixedEffects.get(region) || [])]
+      slots[slotIdx] = { ...slots[slotIdx], ...fields }
+      setLocalMixedEffects((prev) => new Map(prev).set(region, slots))
+      void sendMixedEffects(region, slots)
+    },
+    [localMixedEffects, sendMixedEffects],
+  )
+
+  // Mixed effect slots hold QMK effect numbers, not VialRGB IDs
+  const mixedEffectOptions = useMemo(() => mixedRgbEffectOptions(vialRGBSupported), [vialRGBSupported])
 
   const handleMixedKeyClick = useCallback(
     (key: KleKey, _maskClicked: boolean, event?: { ctrlKey: boolean; shiftKey: boolean }) => {
@@ -416,33 +447,39 @@ export function KeychronRGB({
         <Section title={t('keychron.osIndicators', 'OS Indicators')}>
           <div className="flex flex-wrap gap-8">
             <div className="flex flex-col gap-3">
-              <label className="flex items-center gap-2 text-sm text-content">
-                <input
-                  type="checkbox"
-                  checked={(indMask & 0x01) !== 0}
-                  onChange={() => updateIndicators(indMask ^ 0x01, indHue, indSat, indVal)}
-                  className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
-                />
-                {t('keychron.disableNumLock', 'Disable Num Lock Indicator')}
-              </label>
-              <label className="flex items-center gap-2 text-sm text-content">
-                <input
-                  type="checkbox"
-                  checked={(indMask & 0x02) !== 0}
-                  onChange={() => updateIndicators(indMask ^ 0x02, indHue, indSat, indVal)}
-                  className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
-                />
-                {t('keychron.disableCapsLock', 'Disable Caps Lock Indicator')}
-              </label>
-              <label className="flex items-center gap-2 text-sm text-content">
-                <input
-                  type="checkbox"
-                  checked={(indMask & 0x04) !== 0}
-                  onChange={() => updateIndicators(indMask ^ 0x04, indHue, indSat, indVal)}
-                  className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
-                />
-                {t('keychron.disableScrollLock', 'Disable Scroll Lock Indicator')}
-              </label>
+              {(indAvailable & 0x01) !== 0 && (
+                <label className="flex items-center gap-2 text-sm text-content">
+                  <input
+                    type="checkbox"
+                    checked={(indMask & 0x01) !== 0}
+                    onChange={() => updateIndicators(indMask ^ 0x01, indHue, indSat, indVal)}
+                    className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
+                  />
+                  {t('keychron.disableNumLock', 'Disable Num Lock Indicator')}
+                </label>
+              )}
+              {(indAvailable & 0x02) !== 0 && (
+                <label className="flex items-center gap-2 text-sm text-content">
+                  <input
+                    type="checkbox"
+                    checked={(indMask & 0x02) !== 0}
+                    onChange={() => updateIndicators(indMask ^ 0x02, indHue, indSat, indVal)}
+                    className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
+                  />
+                  {t('keychron.disableCapsLock', 'Disable Caps Lock Indicator')}
+                </label>
+              )}
+              {(indAvailable & 0x04) !== 0 && (
+                <label className="flex items-center gap-2 text-sm text-content">
+                  <input
+                    type="checkbox"
+                    checked={(indMask & 0x04) !== 0}
+                    onChange={() => updateIndicators(indMask ^ 0x04, indHue, indSat, indVal)}
+                    className="h-4 w-4 rounded border-edge text-accent focus:ring-accent accent-accent"
+                  />
+                  {t('keychron.disableScrollLock', 'Disable Scroll Lock Indicator')}
+                </label>
+              )}
             </div>
             <div className="pl-4 border-l border-edge">
               <span className="mb-2 block text-sm font-medium text-content">
@@ -651,22 +688,17 @@ export function KeychronRGB({
                         disabled={!isMixedActive}
                         onChange={(e) => {
                           const val = Number(e.target.value)
-                          setLocalMixedEffects((prev) => {
-                            const next = new Map(prev)
-                            const slots = [...(next.get(mixedRegionEffectTab) || [])]
-                            slots[slotIdx] = { ...slots[slotIdx], effect: val }
-                            next.set(mixedRegionEffectTab, slots)
-                            sendMixedEffects(mixedRegionEffectTab, slots)
-                            return next
-                          })
+                          updateMixedSlot(mixedRegionEffectTab, slotIdx, { effect: val })
                         }}
                       >
-                        <option value={0}>Disabled</option>
-                        {VIALRGB_EFFECTS.slice(1).map((eff) => (
-                          <option key={eff.index} value={eff.index}>
+                        {mixedEffectOptions.map((eff) => (
+                          <option key={eff.qmk} value={eff.qmk}>
                             {eff.name}
                           </option>
                         ))}
+                        {slot.effect >= mixedEffectOptions.length && (
+                          <option value={slot.effect}>QMK effect {slot.effect}</option>
+                        )}
                       </select>
 
                       <div className="flex gap-4">
@@ -681,14 +713,7 @@ export function KeychronRGB({
                             disabled={!isMixedActive}
                             onChange={(e) => {
                               const val = Number(e.target.value)
-                              setLocalMixedEffects((prev) => {
-                                const next = new Map(prev)
-                                const slots = [...(next.get(mixedRegionEffectTab) || [])]
-                                slots[slotIdx] = { ...slots[slotIdx], speed: val }
-                                next.set(mixedRegionEffectTab, slots)
-                                sendMixedEffects(mixedRegionEffectTab, slots)
-                                return next
-                              })
+                              updateMixedSlot(mixedRegionEffectTab, slotIdx, { speed: val })
                             }}
                           />
                         </div>
@@ -706,14 +731,7 @@ export function KeychronRGB({
                             disabled={!isMixedActive}
                             onChange={(e) => {
                               const val = Number(e.target.value)
-                              setLocalMixedEffects((prev) => {
-                                const next = new Map(prev)
-                                const slots = [...(next.get(mixedRegionEffectTab) || [])]
-                                slots[slotIdx] = { ...slots[slotIdx], time: val }
-                                next.set(mixedRegionEffectTab, slots)
-                                sendMixedEffects(mixedRegionEffectTab, slots)
-                                return next
-                              })
+                              updateMixedSlot(mixedRegionEffectTab, slotIdx, { time: val })
                             }}
                           />
                         </div>
@@ -729,24 +747,10 @@ export function KeychronRGB({
                             saturation={slot.sat}
                             value={255}
                             onHueChange={(h) => {
-                              setLocalMixedEffects((prev) => {
-                                const next = new Map(prev)
-                                const slots = [...(next.get(mixedRegionEffectTab) || [])]
-                                slots[slotIdx] = { ...slots[slotIdx], hue: h }
-                                next.set(mixedRegionEffectTab, slots)
-                                sendMixedEffects(mixedRegionEffectTab, slots)
-                                return next
-                              })
+                              updateMixedSlot(mixedRegionEffectTab, slotIdx, { hue: h })
                             }}
                             onSaturationChange={(s) => {
-                              setLocalMixedEffects((prev) => {
-                                const next = new Map(prev)
-                                const slots = [...(next.get(mixedRegionEffectTab) || [])]
-                                slots[slotIdx] = { ...slots[slotIdx], sat: s }
-                                next.set(mixedRegionEffectTab, slots)
-                                sendMixedEffects(mixedRegionEffectTab, slots)
-                                return next
-                              })
+                              updateMixedSlot(mixedRegionEffectTab, slotIdx, { sat: s })
                             }}
                             onValueChange={() => {
                               /* firmware mixed effects don't include V */

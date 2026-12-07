@@ -60,8 +60,9 @@ describe('serializeKeychronState', () => {
     const result = serializeKeychronState(state)
     expect(result).toBeDefined()
     expect(result?.rgb).toBeDefined()
+    // vial-gui's shape
     expect((result?.rgb as Record<string, unknown>).mixed_rgb_effects).toEqual([
-      [[0, 255, 255, 5, 0]],
+      [{ effect: 0, hue: 255, sat: 255, speed: 5, time: 0 }],
     ])
     expect(result?.analog).toBeDefined()
     expect((result?.analog as { profiles: { name: string }[] }).profiles[0].name).toEqual('FPS')
@@ -344,5 +345,42 @@ describe('restoreKeychronSettings', () => {
     )
     expect(api.keychronAnalogSetTravel).toHaveBeenCalledTimes(1)
     expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 0, 0, 0, false, [0b11])
+  })
+  it('clamps Mixed RGB to the board, reads both effect shapes and stores the VialRGB mode', async () => {
+    const state = emptyKeychronState()
+    state.hasRgb = true
+    state.rgb = {
+      protocolVersion: 1, ledCount: 3, perKeyRGBType: 0, perKeyColors: [], osIndicatorConfig: null,
+      ledMatrix: new Map(), mixedRGBLayers: 2, mixedRGBEffectsPerLayer: 1, mixedRGBRegions: [], mixedRGBEffects: [],
+    }
+    const api = {
+      keychronSetMixedRGBRegions: vi.fn(async () => {}),
+      keychronSetMixedRGBEffects: vi.fn(async () => {}),
+      keychronSaveRGB: vi.fn(async () => {}),
+      setVialRGBMode: vi.fn(async () => {}),
+      saveLighting: vi.fn(async () => {}),
+    } as unknown as Parameters<typeof restoreKeychronSettings>[2]
+    await restoreKeychronSettings(
+      {
+        rgb: {
+          mixed_rgb_regions: [1, 5, 0, 1],
+          mixed_rgb_effects: [
+            [{ effect: 3, hue: 1, sat: 2, speed: 4, time: 500 }, { effect: 9, hue: 0, sat: 0, speed: 0, time: 0 }],
+            [[2, 10, 20, 30, 40]],
+          ],
+          vialrgb_mode: 49,
+        },
+      },
+      state,
+      api,
+      1,
+      3,
+    )
+    // Region 5 does not exist (the firmware would refuse the whole batch); LED 3 neither
+    expect(api.keychronSetMixedRGBRegions).toHaveBeenCalledWith(0, [1, 0, 0])
+    // One effect slot per region on this board
+    expect(api.keychronSetMixedRGBEffects).toHaveBeenCalledWith(0, 0, [{ effect: 3, hue: 1, sat: 2, speed: 4, time: 500 }])
+    expect(api.keychronSetMixedRGBEffects).toHaveBeenCalledWith(1, 0, [{ effect: 2, hue: 10, sat: 20, speed: 30, time: 40 }])
+    expect(api.saveLighting).toHaveBeenCalled()
   })
 })
