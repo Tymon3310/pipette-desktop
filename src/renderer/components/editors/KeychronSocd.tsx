@@ -33,13 +33,22 @@ export function KeychronSocd({ keychron, keys, keymap, onSettingChanged, onClose
     null,
   )
 
+  // Why the last write was refused (Snap Click stores one byte per key and
+  // the firmware rejects a non-zero type unless both keys are set).
+  const [socdError, setSocdError] = useState<string | null>(null)
+
   const defaultLayer = keychron.defaultLayer >= 0 ? keychron.defaultLayer : 0
 
   const handleSnapType = useCallback(
     async (index: number, type: number) => {
       const entry = snapEntries[index]
       if (!entry) return
+      if (type !== 0 && (entry.key1 === 0 || entry.key2 === 0)) {
+        setSocdError(t('keychron.socdNeedKeys', 'Pick both keys of the pair before choosing a mode.'))
+        return
+      }
       const ok = await api.keychronSetSnapClick(index, type, entry.key1, entry.key2)
+      setSocdError(ok ? null : t('keychron.socdRefused', 'The keyboard refused the Snap Click setting.'))
       if (ok) {
         await api.keychronSaveSnapClick()
         setSnapEntries((prev) => {
@@ -50,7 +59,7 @@ export function KeychronSocd({ keychron, keys, keymap, onSettingChanged, onClose
         await onSettingChanged?.()
       }
     },
-    [api, snapEntries, onSettingChanged],
+    [api, snapEntries, onSettingChanged, t],
   )
 
   const handleKeyPick = useCallback(
@@ -62,12 +71,23 @@ export function KeychronSocd({ keychron, keys, keymap, onSettingChanged, onClose
 
       const posKey = `${defaultLayer},${key.row},${key.col}`
       const fullKeycode = keymap.get(posKey) ?? keymap.get(`0,${key.row},${key.col}`) ?? 0
-      const basicKc = fullKeycode & 0xff
+      // The firmware stores each key as one byte: only basic keycodes
+      // (0x04-0xFF) can be used. Truncating e.g. LCTL(KC_A) would store an
+      // unrelated key.
+      if (fullKeycode <= 0 || fullKeycode > 0xff) {
+        setSocdError(
+          t('keychron.socdBasicOnly', 'Snap Click only works with basic keys (no modifiers, layers or macros).'),
+        )
+        setSocdPickMode(null)
+        return
+      }
+      const basicKc = fullKeycode
 
       const k1 = whichKey === 1 ? basicKc : entry.key1
       const k2 = whichKey === 2 ? basicKc : entry.key2
 
       const ok = await api.keychronSetSnapClick(pairIdx, entry.type, k1, k2)
+      setSocdError(ok ? null : t('keychron.socdRefused', 'The keyboard refused the Snap Click setting.'))
       if (ok) {
         await api.keychronSaveSnapClick()
         setSnapEntries((prev) => {
@@ -79,7 +99,7 @@ export function KeychronSocd({ keychron, keys, keymap, onSettingChanged, onClose
       }
       setSocdPickMode(null)
     },
-    [socdPickMode, snapEntries, keymap, defaultLayer, api, onSettingChanged],
+    [socdPickMode, snapEntries, keymap, defaultLayer, api, onSettingChanged, t],
   )
 
   // Keyboard container ref for dynamic scaling
@@ -148,6 +168,12 @@ export function KeychronSocd({ keychron, keys, keymap, onSettingChanged, onClose
           'Configure Simultaneous Opposite Cardinal Direction (SOCD) key pairs. When both keys in a pair are pressed, the selected resolution mode determines which key takes priority.',
         )}
       </p>
+
+      {socdError && (
+        <p className="mb-4 text-sm text-danger" role="alert" data-testid="keychron-socd-error">
+          {socdError}
+        </p>
+      )}
 
       {/* Show keyboard widget when in pick mode */}
       {socdPickMode && (

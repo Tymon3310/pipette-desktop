@@ -59,7 +59,7 @@ export const KEYCHRON_MCP_WRITE_EVENT = 'pipette:keychron-mcp-write'
 export const NO_KEYCHRON = 'this keyboard does not speak the Keychron protocol (see get_keychron)'
 
 /** Debounce time in ms, as the settings editor offers it. */
-export const MAX_DEBOUNCE_MS = 50
+export const MAX_DEBOUNCE_MS = 255 // uint8 in the firmware
 /** Wireless power saving, in seconds, as the settings editor offers it. */
 export const BACKLIT_TIME_RANGE = [5, 3600] as const
 export const IDLE_TIME_RANGE = [60, 7200] as const
@@ -221,8 +221,8 @@ function parseSettings(args: Args, kc: KeychronState, protocol: number): Setting
         if (code > 0xff) throw new Error(`${p}.${name} must be a basic keycode (KC_A … KC_RGUI): Snap Click keys hold no modifiers or layers`)
         return code
       }
-      const entry = next.snapClick[index]
-      next.snapClick[index] = { type: type ?? entry.type, key1: key('key1') ?? entry.key1, key2: key('key2') ?? entry.key2 }
+      const e = (next.snapClick[index] = { ...next.snapClick[index], ...(type !== undefined && { type }), key1: key('key1') ?? next.snapClick[index].key1, key2: key('key2') ?? next.snapClick[index].key2 })
+      if (e.type !== 0 && (e.key1 === 0 || e.key2 === 0)) throw new Error(`${p}: a Snap Click type other than 0 needs both keys (the keyboard refuses it otherwise)`)
     })
     given = true
   }

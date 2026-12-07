@@ -354,9 +354,9 @@ pub const TOOLS: &[ToolDef] = &[
     },
     ToolDef {
         name: "set_keychron_settings",
-        description: "Changes Keychron settings of the keyboard shown in Pipette's keymap editor (see get_keychron for what it has and the values offered): debounce {type, time_ms 0-50}, nkro (true/false; not on adaptive NKRO), report_rate (a rate value from get_keychron, the USB rate on dual-mode boards), wireless_report_rate (2.4 GHz, dual-mode boards only), wireless {backlit_time_s 5-3600, idle_time_s 60-7200} and snap_click entries [{index, type, key1, key2}] with basic keycodes (KC_A ... KC_RGUI). Give only what changes. Pipette shows every value before and after and waits for the user's approval; a backup is saved first.",
+        description: "Changes Keychron settings of the keyboard shown in Pipette's keymap editor (see get_keychron for what it has and the values offered): debounce {type, time_ms 0-255}, nkro (true/false; not on adaptive NKRO), report_rate (a rate value from get_keychron, the USB rate on dual-mode boards), wireless_report_rate (2.4 GHz, dual-mode boards only), wireless {backlit_time_s 5-3600, idle_time_s 60-7200} and snap_click entries [{index, type, key1, key2}] with basic keycodes (KC_A ... KC_RGUI; a type other than 0 needs both keys). Give only what changes. Pipette shows every value before and after and waits for the user's approval; a backup is saved first.",
         input_schema: object_schema!(
-            r#""debounce":{"type":"object","properties":{"type":{"type":"integer","minimum":0,"maximum":6},"time_ms":{"type":"integer","minimum":0,"maximum":50}},"additionalProperties":false}"#,
+            r#""debounce":{"type":"object","properties":{"type":{"type":"integer","minimum":0,"maximum":6},"time_ms":{"type":"integer","minimum":0,"maximum":255}},"additionalProperties":false}"#,
             r#""nkro":{"type":"boolean"}"#,
             r#""report_rate":{"type":"integer","minimum":0,"maximum":7,"description":"0 8000 Hz, 1 4000, 2 2000, 3 1000, 4 500, 5 250, 6 125; only the rates get_keychron offers."}"#,
             r#""wireless_report_rate":{"type":"integer","minimum":0,"maximum":7}"#,

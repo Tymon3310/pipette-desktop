@@ -21,6 +21,20 @@ import {
 import { BTN_SECONDARY } from '../../constants/ui-tokens'
 import { FactoryResetDialog } from './FactoryResetDialog'
 
+const DEBOUNCE_TIME_MIN = 0
+const DEBOUNCE_TIME_MAX = 255
+const LPM_BACKLIT_MIN = 5
+const LPM_BACKLIT_MAX = 3600
+const LPM_IDLE_MIN = 60
+const LPM_IDLE_MAX = 7200
+
+/** Parse a number field; an empty or non-numeric entry keeps `fallback`. */
+function clampInt(text: string, min: number, max: number, fallback: number): number {
+  const n = Number.parseInt(text, 10)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
 interface Props {
   keychron: KeychronState
   /** Called after any setting is written to the keyboard so parent can refresh state. */
@@ -42,6 +56,7 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
   const [backlitTime, setBacklitTime] = useState(keychron.wirelessBacklitTime)
   const [idleTime, setIdleTime] = useState(keychron.wirelessIdleTime)
   const [showFactoryReset, setShowFactoryReset] = useState(false)
+  const [settingError, setSettingError] = useState<string | null>(null)
 
   // Sync local state when keychron prop changes
   useEffect(() => {
@@ -63,22 +78,42 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
       if (updating.current) return
       const type = parseInt(e.target.value, 10)
       setDebounceType(type)
-      await api.keychronSetDebounce(type, debounceTime)
+      const ok = await api.keychronSetDebounce(type, debounceTime)
+      if (!ok) {
+        setDebounceType(keychron.debounceType)
+        setSettingError(t('keychron.debounceFailed', 'The keyboard refused the debounce setting.'))
+        return
+      }
+      setSettingError(null)
       onSettingChanged?.()
     },
-    [api, debounceTime, onSettingChanged],
+    [api, debounceTime, keychron.debounceType, onSettingChanged, t],
   )
 
-  const handleDebounceTime = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (updating.current) return
-      const time = parseInt(e.target.value, 10) || 0
-      setDebounceTime(time)
-      await api.keychronSetDebounce(debounceType, time)
-      onSettingChanged?.()
-    },
-    [api, debounceType, onSettingChanged],
-  )
+  // Number fields keep a text draft while typing and write on blur / Enter
+  // (writing on every keystroke sent intermediate values such as "1" on the
+  // way to "15"). The firmware takes debounce as a uint8 (0-255; the
+  // asym eager defer type clamps it to 127 itself) and rejects LPM
+  // backlight < 5 s or idle < 60 s (wireless_lpm_set).
+  const [debounceDraft, setDebounceDraft] = useState<string | null>(null)
+  const [backlitDraft, setBacklitDraft] = useState<string | null>(null)
+  const [idleDraft, setIdleDraft] = useState<string | null>(null)
+
+  const commitDebounceTime = useCallback(async () => {
+    if (debounceDraft === null) return
+    setDebounceDraft(null)
+    const time = clampInt(debounceDraft, DEBOUNCE_TIME_MIN, DEBOUNCE_TIME_MAX, debounceTime)
+    if (time === debounceTime) return
+    setDebounceTime(time)
+    const ok = await api.keychronSetDebounce(debounceType, time)
+    if (!ok) {
+      setDebounceTime(keychron.debounceTime)
+      setSettingError(t('keychron.debounceFailed', 'The keyboard refused the debounce setting.'))
+      return
+    }
+    setSettingError(null)
+    onSettingChanged?.()
+  }, [api, debounceDraft, debounceTime, debounceType, keychron.debounceTime, onSettingChanged, t])
 
   // --- NKRO ---
   const handleNkro = useCallback(
@@ -123,26 +158,38 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
   )
 
   // --- Wireless LPM ---
-  const handleBacklitTime = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (updating.current) return
-      const v = parseInt(e.target.value, 10) || 5
-      setBacklitTime(v)
-      await api.keychronSetWirelessLpm(v, idleTime)
+  const commitLpm = useCallback(
+    async (field: 'backlit' | 'idle') => {
+      const draft = field === 'backlit' ? backlitDraft : idleDraft
+      if (draft === null) return
+      ;(field === 'backlit' ? setBacklitDraft : setIdleDraft)(null)
+      const backlit =
+        field === 'backlit' ? clampInt(draft, LPM_BACKLIT_MIN, LPM_BACKLIT_MAX, backlitTime) : backlitTime
+      const idle = field === 'idle' ? clampInt(draft, LPM_IDLE_MIN, LPM_IDLE_MAX, idleTime) : idleTime
+      if (backlit === backlitTime && idle === idleTime) return
+      setBacklitTime(backlit)
+      setIdleTime(idle)
+      const ok = await api.keychronSetWirelessLpm(backlit, idle)
+      if (!ok) {
+        setBacklitTime(keychron.wirelessBacklitTime)
+        setIdleTime(keychron.wirelessIdleTime)
+        setSettingError(t('keychron.lpmFailed', 'The keyboard refused the power setting.'))
+        return
+      }
+      setSettingError(null)
       onSettingChanged?.()
     },
-    [api, idleTime, onSettingChanged],
-  )
-
-  const handleIdleTime = useCallback(
-    async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (updating.current) return
-      const v = parseInt(e.target.value, 10) || 60
-      setIdleTime(v)
-      await api.keychronSetWirelessLpm(backlitTime, v)
-      onSettingChanged?.()
-    },
-    [api, backlitTime, onSettingChanged],
+    [
+      api,
+      backlitDraft,
+      idleDraft,
+      backlitTime,
+      idleTime,
+      keychron.wirelessBacklitTime,
+      keychron.wirelessIdleTime,
+      onSettingChanged,
+      t,
+    ],
   )
 
   // Build supported rate options from bitmask
@@ -158,6 +205,11 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
 
   return (
     <div className="flex flex-col gap-6" data-testid="keychron-settings">
+      {settingError && (
+        <p className="text-sm text-danger" role="alert" data-testid="keychron-settings-error">
+          {settingError}
+        </p>
+      )}
       {/* Debounce */}
       {keychron.hasDebounce && (
         <section>
@@ -190,10 +242,14 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
               </label>
               <input
                 type="number"
-                min={0}
-                max={50}
-                value={debounceTime}
-                onChange={handleDebounceTime}
+                min={DEBOUNCE_TIME_MIN}
+                max={DEBOUNCE_TIME_MAX}
+                value={debounceDraft ?? String(debounceTime)}
+                onChange={(e) => setDebounceDraft(e.target.value)}
+                onBlur={() => void commitDebounceTime()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
                 className="w-28 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-sm text-content"
                 data-testid="keychron-debounce-time"
               />
@@ -295,10 +351,14 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
               </label>
               <input
                 type="number"
-                min={5}
-                max={3600}
-                value={backlitTime}
-                onChange={handleBacklitTime}
+                min={LPM_BACKLIT_MIN}
+                max={LPM_BACKLIT_MAX}
+                value={backlitDraft ?? String(backlitTime)}
+                onChange={(e) => setBacklitDraft(e.target.value)}
+                onBlur={() => void commitLpm('backlit')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
                 className="w-28 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-sm text-content"
                 data-testid="keychron-backlit-time"
               />
@@ -309,10 +369,14 @@ export function KeychronSettings({ keychron, onSettingChanged }: Props) {
               </label>
               <input
                 type="number"
-                min={60}
-                max={7200}
-                value={idleTime}
-                onChange={handleIdleTime}
+                min={LPM_IDLE_MIN}
+                max={LPM_IDLE_MAX}
+                value={idleDraft ?? String(idleTime)}
+                onChange={(e) => setIdleDraft(e.target.value)}
+                onBlur={() => void commitLpm('idle')}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
+                }}
                 className="w-28 rounded-md border border-edge bg-surface px-2.5 py-1.5 text-sm text-content"
                 data-testid="keychron-idle-time"
               />

@@ -187,4 +187,38 @@ describe('KeychronSocd', () => {
       expect(onSettingChanged).toHaveBeenCalled()
     })
   })
+
+  it('refuses a non-basic keycode instead of truncating it', async () => {
+    const keychron = {
+      ...emptyKeychronState(),
+      hasSnapClick: true,
+      snapClickCount: 1,
+      snapClickEntries: [{ type: 1, key1: 0x04, key2: 0x07 }],
+      defaultLayer: 0,
+    }
+    const keymap = new Map<string, number>([
+      ['0,0,0', 0x0004],
+      ['0,0,1', 0x0107], // LCTL(KC_D)
+    ])
+    render(<KeychronSocd keychron={keychron} keys={mockKeys} keymap={keymap} onClose={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: /Key 1/i }))
+    const key = document.querySelector('[data-key-pos="0,1"] rect') as Element
+    fireEvent.click(key)
+    await waitFor(() => expect(screen.getByTestId('keychron-socd-error')).toBeInTheDocument())
+    expect(window.vialAPI.keychronSetSnapClick).not.toHaveBeenCalled()
+  })
+
+  it('asks for both keys before setting a mode on an empty pair', async () => {
+    const keychron = {
+      ...emptyKeychronState(),
+      hasSnapClick: true,
+      snapClickCount: 1,
+      snapClickEntries: [{ type: 0, key1: 0, key2: 0 }],
+      defaultLayer: 0,
+    }
+    render(<KeychronSocd keychron={keychron} keys={mockKeys} keymap={mockKeymap} onClose={vi.fn()} />)
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+    await waitFor(() => expect(screen.getByTestId('keychron-socd-error')).toBeInTheDocument())
+    expect(window.vialAPI.keychronSetSnapClick).not.toHaveBeenCalled()
+  })
 })

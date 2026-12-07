@@ -154,10 +154,11 @@ describe('set_keychron_settings', () => {
     const h = harness()
     await expect(setKeychronSettings({ report_rate: 0 }, h.context)).rejects.toThrow('not one this keyboard offers')
     await expect(setKeychronSettings({ wireless_report_rate: 5 }, h.context)).rejects.toThrow('not one this keyboard offers')
-    await expect(setKeychronSettings({ debounce: { time_ms: 51 } }, h.context)).rejects.toThrow('from 0 to 50')
+    await expect(setKeychronSettings({ debounce: { time_ms: 256 } }, h.context)).rejects.toThrow('from 0 to 255')
     await expect(setKeychronSettings({ wireless: { idle_time_s: 10 } }, h.context)).rejects.toThrow('from 60 to 7200')
     await expect(setKeychronSettings({ snap_click: [{ index: 2, type: 1 }] }, h.context)).rejects.toThrow('from 0 to 1')
     await expect(setKeychronSettings({ snap_click: [{ index: 0, key1: 'LCTL(KC_A)' }] }, h.context)).rejects.toThrow('basic keycode')
+    await expect(setKeychronSettings({ snap_click: [{ index: 1, type: 1, key1: 'KC_A' }] }, h.context)).rejects.toThrow('needs both keys')
     await expect(setKeychronSettings({}, h.context)).rejects.toThrow('at least one')
     const adaptive = keychronKeyboardState()
     adaptive.keychron = { ...adaptive.keychron!, nkroAdaptive: true }
