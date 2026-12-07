@@ -2435,15 +2435,19 @@ Tools タブの **MCP 連携** を使うと、MCP クライアント（Claude De
 | 分類 | tool | 承認 |
 |------|------|------|
 | キーボードの読み取り | `list_keyboards`、`get_status`、`get_keymap`、`get_dynamic_entries`、`get_macros`、`get_qmk_settings`、`get_lighting`、`get_encoders`、`get_layout_options` | 不要 |
+| Keychron 機能の読み取り（Keychron キーボード） | `get_keychron`（デバウンス、NKRO、レポートレート、ワイヤレスの省電力、Snap Click）、`get_keychron_rgb`（キーごとの色、OS インジケーター、Mixed RGB）、`get_keychron_analog`（磁気スイッチのプロファイル: アクチュエーション、ラピッドトリガー、SOCD、カーブ、キャリブレーション状態） | 不要 |
 | 打鍵統計の読み取り | `get_typing_summary`、`get_wpm_trend`、`get_key_heatmap`、`get_bigram_stats`、`get_ergonomics`、`get_layer_usage`、`get_tapping_term_analysis`、`get_rollover`、`get_typing_profile`、`get_weekly_report`、`get_streak_goal`、`compare_layouts` | 不要 |
 | スナップショットとバックアップ | `list_snapshots`、`diff_snapshot`、`list_backups` | 不要 |
 | キーボードの変更 | `set_keys`、`set_combo`、`set_tap_dance`、`set_key_override`、`set_alt_repeat_key`、`set_macro`、`set_qmk_setting`、`set_lighting`、`set_encoder`、`set_layout_options`、`restore_snapshot` | 毎回 |
+| Keychron 機能の変更（Keychron キーボード） | `set_keychron_settings`、`set_keychron_rgb`、`set_keychron_analog` | 毎回 |
 | キーボードごとの Pipette の設定の変更 | `set_layer_name`、`set_finger_assignment` | 毎回 |
 | 保存 | `save_snapshot`（スナップショット一覧への名前付きスナップショット。あなたが保存したものと同じく同期される）、`save_practice_text`（タイピングテストのテキスト）、`export_keymap`（保存ダイアログを開く: `.vil`・PDF・`keymap.c`。保存先はあなたが選ぶ） | 不要 |
 
 キーボードの tool が対象にするのは、Pipette でキーマップが表示されているキーボードです。デバイス選択画面に一覧表示されているだけのキーボードは対象にならないので、先に Pipette のデバイス一覧からキーボードを選んでキーマップを表示してください。キーマップが表示されていない間は、`get_status` は `{ shown: false }` を返し、その他のキーボードの tool はエラーを返します。また、その間は打鍵統計の tool に `uid`（`list_keyboards` で取得）の指定が必要です。
 
-クライアントには 2 つのプロンプト — **optimize-keymap**（打鍵データからキーマップの変更を提案して比較し、承認したものを適用する）と **typing-advice**（統計を読んで実践的なアドバイスをする）— と、参照用のこの操作ガイドも提供されます。
+クライアントには 3 つのプロンプト — **optimize-keymap**（打鍵データからキーマップの変更を提案して比較し、承認したものを適用する）、**typing-advice**（統計を読んで実践的なアドバイスをする）、**tune-keychron**（Keychron キーボードの設定・RGB・磁気スイッチの設定を確認し、承認した変更を適用する）— と、参照用のこの操作ガイドも提供されます。
+
+**Keychron キーボード:** Keychron 独自のプロトコルに対応したキーボードでは、`get_status` が Keychron の機能を示し、Keychron の tool で Keychron エディタと同じ項目を読み書きできます。それ以外のキーボードでは、対応していないと応答します。Keychron のファームウェア書き込み（DFU）、ブートローダーへの移行、キャリブレーション、プロファイルや工場出荷時へのリセットは MCP クライアントからは使えません。これらは Pipette の Keychron エディタで行ってください。MCP で Keychron の値を変更すると、開いている Keychron RGB・Snap Click・Analog エディタは古い値を表示しないよう閉じます。開き直すと新しい値が表示されます。
 
 **プライバシー:** 打鍵の tool が返すのは集計済みの統計（回数・間隔・ランキングなど）だけです。生の打鍵ログや入力したテキストを返す tool はありません。クライアントがそれを AI サービスへどう送るかは、そのクライアント次第です。
 
@@ -2467,6 +2471,8 @@ Pipette のウィンドウで承認するまで、キーボードには何も書
 キーボードに書き込む前に、Pipette はキーボードの現在の状態のバックアップを保存します。クライアントは `list_backups` で一覧し、`restore_snapshot` で戻せます（戻す時も改めて承認が必要です）。
 
 > **注意**: MCP のバックアップはこの PC だけ（データフォルダの `mcp/backups/` フォルダ）に保存され、同期されません。キーボードごとに直近 10 件だけを残し、古いものから削除します。これはあなたのスナップショットではなく、スナップショット一覧には表示されず、その枠も使いません。状態を残しておきたい場合や他の端末でも使いたい場合は、`save_snapshot` を頼むか、自分でスナップショットを保存してください。MCP 連携を OFF にしてもバックアップは残ります。Reset Keyboard Data（そのキーボード）と、キーボードデータを選んだ Reset Local Data で削除されます（[Data Guide](Data.md#mcp-integration) 参照）。
+
+Keychron の変更（`set_keychron_settings`、`set_keychron_rgb`、`set_keychron_analog`）もバックアップされ、`restore_snapshot` はバックアップやスナップショットに含まれる Keychron の値も元に戻します（承認モーダルでは **Keychron settings, RGB and analog** の下に表示）。`set_keychron_analog` の前に保存するバックアップには、磁気スイッチ（アナログ）のプロファイルも含まれます。通常これは Analog エディタを開いた時にだけ読み込まれます。
 
 ライティングの変更（`set_lighting`）はバックアップに含まれません。クライアントへの応答に変更前の値が入っているので、クライアントはそれで元に戻せます。ライティングエディタ（§5.1）でも変更できます。レイヤー名と指の割り当て（`set_layer_name`、`set_finger_assignment`）はキーボードのデータではなく Pipette の設定なので、これもバックアップしません。
 

@@ -2433,15 +2433,19 @@ Turning the toggle OFF stops the connection at once; the client's calls fail unt
 | Group | Tools | Approval |
 |-------|-------|----------|
 | Read the keyboard | `list_keyboards`, `get_status`, `get_keymap`, `get_dynamic_entries`, `get_macros`, `get_qmk_settings`, `get_lighting`, `get_encoders`, `get_layout_options` | No |
+| Read Keychron features (Keychron keyboards) | `get_keychron` (debounce, NKRO, report rate, wireless power, Snap Click), `get_keychron_rgb` (per-key colors, OS indicators, Mixed RGB), `get_keychron_analog` (Hall effect profiles: actuation, rapid trigger, SOCD, curve, calibration state) | No |
 | Read typing statistics | `get_typing_summary`, `get_wpm_trend`, `get_key_heatmap`, `get_bigram_stats`, `get_ergonomics`, `get_layer_usage`, `get_tapping_term_analysis`, `get_rollover`, `get_typing_profile`, `get_weekly_report`, `get_streak_goal`, `compare_layouts` | No |
 | Snapshots and backups | `list_snapshots`, `diff_snapshot`, `list_backups` | No |
 | Change the keyboard | `set_keys`, `set_combo`, `set_tap_dance`, `set_key_override`, `set_alt_repeat_key`, `set_macro`, `set_qmk_setting`, `set_lighting`, `set_encoder`, `set_layout_options`, `restore_snapshot` | Every time |
+| Change Keychron features (Keychron keyboards) | `set_keychron_settings`, `set_keychron_rgb`, `set_keychron_analog` | Every time |
 | Change Pipette's settings for the keyboard | `set_layer_name`, `set_finger_assignment` | Every time |
 | Save | `save_snapshot` (a named snapshot in the snapshot list, synced like yours), `save_practice_text` (a Typing Test text), `export_keymap` (opens the save dialog: `.vil`, PDF or `keymap.c`; you pick where to save) | No |
 
 The keyboard tools act on the keyboard whose keymap Pipette is showing. A keyboard that is only listed on the device selection screen does not count, so select a keyboard from the device list in Pipette to show its keymap first. While no keymap is shown, `get_status` returns `{ shown: false }`, the other keyboard tools return an error, and the typing statistics tools need a keyboard's `uid` (from `list_keyboards`).
 
-The client also gets two prompts — **optimize-keymap** (suggest keymap changes from your typing data, compare them, and apply the ones you approve) and **typing-advice** (read the statistics and give practical advice) — and this operation guide as reference text.
+The client also gets three prompts — **optimize-keymap** (suggest keymap changes from your typing data, compare them, and apply the ones you approve), **typing-advice** (read the statistics and give practical advice) and **tune-keychron** (review a Keychron keyboard's settings, RGB and Hall effect setup and apply the changes you approve) — and this operation guide as reference text.
+
+**Keychron keyboards:** on a keyboard that speaks Keychron's own protocol, `get_status` lists its Keychron features and the Keychron tools read and change what the Keychron editors do. On other keyboards they answer that the keyboard is not supported. The Keychron firmware flasher (DFU), bootloader jumps, calibration, profile and factory resets are not available to MCP clients; use Pipette's Keychron editors for those. After an MCP Keychron change, an open Keychron RGB, Snap Click or Analog editor closes so it does not show old values; open it again to see the new ones.
 
 **Privacy:** the typing tools return aggregated statistics only (counts, intervals, rankings and the like). No tool returns the raw keystroke log or the text you typed. What the client sends on to its AI service is up to that client.
 
@@ -2465,6 +2469,8 @@ Nothing is written to the keyboard until you approve it in Pipette's window. A c
 Before writing the keyboard, Pipette saves a backup of the keyboard's current state. A client can list them with `list_backups` and put one back with `restore_snapshot` (which asks for your approval again).
 
 > **Note**: MCP backups are stored only on this PC, in the `mcp/backups/` folder of the data folder, and are not synced. Only the last 10 per keyboard are kept; older ones are deleted. They are not your snapshots: they do not appear in the snapshot list and do not use up its slots. To keep a state for good, or on other devices, ask for `save_snapshot`, or save a snapshot yourself. Turning MCP Integration OFF keeps the backups; Reset Keyboard Data (for that keyboard) and Reset Local Data with keyboard data selected delete them (see the [Data Guide](Data.md#mcp-integration)).
+
+The Keychron changes (`set_keychron_settings`, `set_keychron_rgb`, `set_keychron_analog`) are backed up too, and `restore_snapshot` puts the Keychron values a backup or snapshot holds back as well (listed in the approval modal under **Keychron settings, RGB and analog**). A backup taken before `set_keychron_analog` also holds the analog (Hall effect) profiles, which Pipette otherwise reads only when the Analog editor opens.
 
 Lighting changes (`set_lighting`) are not in the backups. The answer to the client gives the previous values so it can set them back; the lighting editor (§5.1) changes them too. Layer names and finger assignments (`set_layer_name`, `set_finger_assignment`) are Pipette settings, not keyboard data, and are not backed up either.
 
