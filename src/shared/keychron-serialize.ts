@@ -8,6 +8,11 @@
  */
 
 import type { KeychronState } from '../shared/types/keychron'
+import { AKM_DKS, AKM_GAMEPAD, AKM_GLOBAL, AKM_TOGGLE } from './constants/keychron'
+import { okmcActionsFromFile, okmcActionsToFile, packOkmcActions } from './keychron-okmc'
+
+/** The firmware refuses an actuation point above 3.9 mm (profile.c). */
+const MAX_ACTUATION = 39
 
 /* ------------------------------------------------------------------ */
 /* Helpers                                                            */
@@ -17,6 +22,11 @@ import type { KeychronState } from '../shared/types/keychron'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function pick(obj: any, snakeKey: string, camelKey: string): unknown {
   return obj[snakeKey] ?? obj[camelKey]
+}
+
+/** Logs a write the keyboard refused; restore carries on with the rest. */
+async function checked(result: Promise<boolean | void>, what: string): Promise<void> {
+  if ((await result) === false) console.warn(`[KC-Restore] the keyboard refused ${what}`)
 }
 
 /* ------------------------------------------------------------------ */
@@ -135,7 +145,8 @@ export function serializeKeychronState(
             deep_act: o.deepAct,
             deep_deact: o.deepDeact,
             keycodes: o.keycodes,
-            actions: o.events,
+            // vial-gui's shape: one {shallow_act, ...} dict per keycode
+            actions: okmcActionsToFile(o.events),
           })),
         }
       }),
@@ -185,6 +196,8 @@ export interface KeychronRestoreAPI {
     rowMask?: number[],
   ): Promise<boolean>
   keychronAnalogSetAdvanceModeToggle(profile: number, row: number, col: number): Promise<boolean>
+  keychronAnalogSetAdvanceModeGamepad?(profile: number, row: number, col: number, index: number): Promise<boolean>
+  keychronAnalogSetAdvanceModeClear?(profile: number, row: number, col: number): Promise<boolean>
   keychronAnalogSetAdvanceModeDks(
     profile: number,
     row: number,
@@ -398,75 +411,76 @@ export async function restoreKeychronSettings(
         }
 
         if (parsed.length > 0) {
-          // Find most common travel combo to set globally
+          // Travel values as stored: mode 0 = follow the profile's global
+          // mode, a 0 value = the profile's global value (update_key_config).
           const travelKey = (cfg: Record<string, number>): string => {
-            const mode = cfg.mode ?? (pick(cfg, 'mode', 'mode') as number) ?? 1
-            const act = (pick(cfg, 'actuation_point', 'actuationPoint') as number) ?? 20
+            const mode = cfg.mode ?? 1
+            const act = Math.min(MAX_ACTUATION, (pick(cfg, 'actuation_point', 'actuationPoint') as number) ?? 20)
             const sens = cfg.sensitivity ?? 3
             const rls = (pick(cfg, 'release_sensitivity', 'releaseSensitivity') as number) ?? 3
             return `${mode},${act},${sens},${rls}`
           }
-          const counts: Record<string, number> = {}
-          for (const { cfg } of parsed) {
-            const k = travelKey(cfg)
-            counts[k] = (counts[k] ?? 0) + 1
-          }
-          const mostCommonKey = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]
-          const [modeG, actPtG, sensG, rlsG] = mostCommonKey.split(',').map(Number)
-
-          // Apply globally, unless some keys must be left alone: the
-          // profile-wide setting would reach them too, so then every group
-          // is written per key.
-          const perKeyOnly = analogSkip.size > 0
-          if (!perKeyOnly) {
-            await api.keychronAnalogSetTravel(p, modeG, actPtG, sensG, rlsG, true)
-          }
-
-          // Apply per-key overrides for keys that differ
-          const overrideGroups: Record<string, Array<{ r: number; c: number }>> = {}
+          const groups = new Map<string, Array<{ r: number; c: number }>>()
           for (const { r, c, cfg } of parsed) {
             const k = travelKey(cfg)
-            if (perKeyOnly || k !== mostCommonKey) {
-              if (!overrideGroups[k]) overrideGroups[k] = []
-              overrideGroups[k].push({ r, c })
-            }
+            groups.set(k, [...(groups.get(k) ?? []), { r, c }])
           }
-          for (const [key, keys] of Object.entries(overrideGroups)) {
+          const mostCommonKey = [...groups].sort((x, y) => y[1].length - x[1].length)[0][0]
+          const [modeG, actPtG, sensG, rlsG] = mostCommonKey.split(',').map(Number)
+
+          // The profile-wide setting: the file does not store it, so use the
+          // most common combo. The firmware refuses a global mode for it,
+          // and it would also reach keys that must be left alone.
+          if (analogSkip.size === 0 && modeG !== AKM_GLOBAL && actPtG > 0) {
+            await checked(api.keychronAnalogSetTravel(p, modeG, actPtG, sensG, rlsG, true), `profile ${p} global travel`)
+          }
+
+          // Then every key, as the profile-wide write leaves keys with
+          // values of their own unchanged.
+          for (const [key, keys] of groups) {
             const [modeO, actPtO, sensO, rlsO] = key.split(',').map(Number)
             const rowMask = new Array(rows).fill(0)
             for (const { r, c } of keys) {
               rowMask[r] |= 1 << c
             }
-            await api.keychronAnalogSetTravel(p, modeO, actPtO, sensO, rlsO, false, rowMask)
+            await checked(api.keychronAnalogSetTravel(p, modeO, actPtO, sensO, rlsO, false, rowMask), `profile ${p} key travel`)
           }
 
-          // Restore advance modes per key
+          // Advance modes. The profile stores them as AKM_DKS / AKM_GAMEPAD
+          // / AKM_TOGGLE (3/4/5); the set command takes ADV_MODE_* codes.
+          const okmcList = (prof.okmc_configs as Array<Record<string, unknown>>) ?? []
           for (const { r, c, cfg } of parsed) {
             const adv = (pick(cfg, 'adv_mode', 'advMode') as number) ?? 0
             const advData = (pick(cfg, 'adv_mode_data', 'advModeData') as number) ?? 0
-            if (adv === 3) {
-              // ADV_MODE_TOGGLE
-              await api.keychronAnalogSetAdvanceModeToggle(p, r, c)
-            } else if (adv === 1) {
-              // ADV_MODE_OKMC (DKS)
-              const okmcList = (prof.okmc_configs as Array<Record<string, unknown>>) ?? []
-              if (advData < okmcList.length) {
-                const slot = okmcList[advData]
-                await api.keychronAnalogSetAdvanceModeDks(
-                  p,
-                  r,
-                  c,
-                  advData,
-                  (pick(slot, 'shallow_act', 'shallowAct') as number) ?? 0,
-                  (pick(slot, 'shallow_deact', 'shallowDeact') as number) ?? 0,
-                  (pick(slot, 'deep_act', 'deepAct') as number) ?? 0,
-                  (pick(slot, 'deep_deact', 'deepDeact') as number) ?? 0,
-                  (slot.keycodes as number[]) ?? [0, 0, 0, 0],
-                  (pick(slot, 'actions', 'events') as number[]) ?? [0, 0, 0, 0],
+            const where = `profile ${p} key ${r},${c} advance mode`
+            if (adv === AKM_TOGGLE) {
+              await checked(api.keychronAnalogSetAdvanceModeToggle(p, r, c), where)
+            } else if (adv === AKM_GAMEPAD) {
+              if (api.keychronAnalogSetAdvanceModeGamepad) {
+                await checked(api.keychronAnalogSetAdvanceModeGamepad(p, r, c, advData), where)
+              }
+            } else if (adv === AKM_DKS) {
+              const slot = okmcList[advData]
+              if (slot) {
+                await checked(
+                  api.keychronAnalogSetAdvanceModeDks(
+                    p,
+                    r,
+                    c,
+                    advData,
+                    (pick(slot, 'shallow_act', 'shallowAct') as number) ?? 0,
+                    (pick(slot, 'shallow_deact', 'shallowDeact') as number) ?? 0,
+                    (pick(slot, 'deep_act', 'deepAct') as number) ?? 0,
+                    (pick(slot, 'deep_deact', 'deepDeact') as number) ?? 0,
+                    (slot.keycodes as number[]) ?? [0, 0, 0, 0],
+                    packOkmcActions(okmcActionsFromFile(pick(slot, 'actions', 'events'))),
+                  ),
+                  where,
                 )
               }
+            } else if (adv === 0 && api.keychronAnalogSetAdvanceModeClear) {
+              await checked(api.keychronAnalogSetAdvanceModeClear(p, r, c), where)
             }
-            // ADV_MODE_CLEAR (0) — nothing to do
           }
         }
       }

@@ -88,6 +88,7 @@ import {
   ADV_MODE_CLEAR,
   ADV_MODE_OKMC,
   ADV_MODE_TOGGLE,
+  ADV_MODE_GAME_CONTROLLER,
   BOOTLOADER_JUMP,
   BL_AWAIT_CONFIRM,
   BL_CONFIRMED,
@@ -111,6 +112,7 @@ import type {
   KeychronCalibrationState,
 } from '../shared/types/keychron'
 import { emptyKeychronState } from '../shared/types/keychron'
+import { OKMC_SLOT_SIZE, parseOkmcSlot } from '../shared/keychron-okmc'
 
 // Unify all Keychron debug toggles if a global debug flag is set
 if (typeof process !== 'undefined' && process?.env) {
@@ -1085,7 +1087,7 @@ export async function setKeychronAnalogAdvanceModeDks(
   deepAct: number,
   deepDeact: number,
   keycodes: number[], // Array of 4 uint16 numbers
-  actions: number[], // Array of 4 uint8 actions
+  actions: number[], // 8 okmc_action_t bytes (packOkmcActions)
 ): Promise<boolean> {
   const pkt = new Uint8Array(MSG_LEN)
   pkt[0] = KC_ANALOG_MATRIX
@@ -1107,10 +1109,9 @@ export async function setKeychronAnalogAdvanceModeDks(
     pkt[12 + i * 2] = (kc >> 8) & 0xff
   }
 
-  // Pack actions
-  for (let i = 0; i < 4; i++) {
-    const action = actions[i] || 0
-    pkt[19 + i] = action
+  // okmc_action_t[4]: the firmware copies all 8 bytes (profile.c)
+  for (let i = 0; i < 8; i++) {
+    pkt[19 + i] = (actions[i] || 0) & 0xff
   }
 
   const resp = await sendReceive(pkt)
@@ -1249,30 +1250,9 @@ export async function getKeychronAnalogOkmcConfigs(
 
   const result: OKMCSlotConfig[] = []
   for (let i = 0; i < okmcCount; i++) {
-    const base = i * 19
-    if (base + 19 > writeOffset) break
-
-    // We only strictly need the raw keycodes and events array for the UI right now,
-    // but parsing travel is useful if we edit it. The UI can handle the raw `events` array.
-    const keycodes: number[] = []
-    const events: number[] = []
-
-    const shallowAct = allData[base + 0]
-    const shallowDeact = allData[base + 1]
-    const deepAct = allData[base + 2]
-    const deepDeact = allData[base + 3]
-
-    // keycodes: 4 x uint16 LE
-    for (let j = 0; j < 4; j++) {
-      keycodes.push(allData[base + 4 + j * 2] | (allData[base + 5 + j * 2] << 8))
-    }
-
-    // actions: 4 x 2 bytes
-    for (let j = 0; j < 8; j++) {
-      events.push(allData[base + 12 + j])
-    }
-
-    result.push({ shallowAct, shallowDeact, deepAct, deepDeact, keycodes, events })
+    const base = i * OKMC_SLOT_SIZE
+    if (base + OKMC_SLOT_SIZE > writeOffset) break
+    result.push(parseOkmcSlot(allData, base))
   }
 
   return result
@@ -1351,6 +1331,19 @@ export async function getKeychronAnalogProfileNameStr(
   if (nullIdx === -1) nullIdx = bytes.length
 
   return new TextDecoder().decode(bytes.slice(0, nullIdx))
+}
+
+/** Set Gamepad advance mode on a key (index = joystick button/axis). */
+export async function setKeychronAnalogAdvanceModeGamepad(
+  profile: number,
+  row: number,
+  col: number,
+  index: number,
+): Promise<boolean> {
+  const resp = await sendReceive(
+    cmd(KC_ANALOG_MATRIX, AMC_SET_ADVANCE_MODE, profile, ADV_MODE_GAME_CONTROLLER, row, col, index),
+  )
+  return resp[0] === KC_ANALOG_MATRIX && resp[1] === AMC_SET_ADVANCE_MODE && resp[2] === KC_SUCCESS
 }
 
 /** Set Toggle advance mode on a key. */

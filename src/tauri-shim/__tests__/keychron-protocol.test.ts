@@ -51,6 +51,8 @@ import {
   setKeychronAnalogProfileName,
   setKeychronAnalogAdvanceModeClear,
   setKeychronAnalogAdvanceModeToggle,
+  setKeychronAnalogAdvanceModeDks,
+  setKeychronAnalogAdvanceModeGamepad,
   reloadKeychron,
 } from '../keychron-protocol'
 
@@ -744,6 +746,25 @@ describe('Keychron Protocol — Analog Matrix', () => {
       expect(sentPacket()[1]).toBe(0x40)
       expect(sentPacket()[2]).toBe(2)
       expect(result).toBe(true)
+    })
+  })
+
+  describe('setKeychronAnalogAdvanceModeDks', () => {
+    it('sends all 8 action bytes (okmc_action_t[4])', async () => {
+      mockSendReceive.mockResolvedValueOnce(resp(0xa9, 0x15, 0x00))
+      const actions = [0x21, 0x43, 0x65, 0x87, 0xa9, 0xcb, 0xed, 0x0f]
+      expect(await setKeychronAnalogAdvanceModeDks(1, 2, 3, 4, 10, 8, 30, 28, [4, 5, 6, 7], actions)).toBe(true)
+      const pkt = sentPacket()
+      expect(Array.from(pkt.slice(0, 11))).toEqual([0xa9, 0x15, 1, 1, 2, 3, 4, 10, 8, 30, 28])
+      expect(Array.from(pkt.slice(19, 27))).toEqual(actions)
+    })
+  })
+
+  describe('setKeychronAnalogAdvanceModeGamepad', () => {
+    it('sends ADV_MODE_GAME_CONTROLLER with the button index', async () => {
+      mockSendReceive.mockResolvedValueOnce(resp(0xa9, 0x15, 0x00))
+      expect(await setKeychronAnalogAdvanceModeGamepad(0, 1, 2, 7)).toBe(true)
+      expect(Array.from(sentPacket().slice(0, 7))).toEqual([0xa9, 0x15, 0, 2, 1, 2, 7])
     })
   })
 

@@ -223,7 +223,7 @@ describe('KeychronAnalog', () => {
       { ...KEY_DEFAULTS, x: 2, row: 0, col: 2, stick: true, subkey: [[1, 0], [1, 1], [1, 2], [1, 3]] },
     ]
     const dksCfg = (slot: number) => ({
-      mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 1, advModeData: slot,
+      mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 3, advModeData: slot, // AKM_DKS
     })
     const plain = { mode: 1, actuationPoint: 20, sensitivity: 3, releaseSensitivity: 3, advMode: 0, advModeData: 0 }
     const okmc = mockAnalogState.profiles[0].okmcConfigs[0]

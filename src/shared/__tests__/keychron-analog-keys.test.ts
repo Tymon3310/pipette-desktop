@@ -12,10 +12,11 @@ import {
   travelRowMask,
 } from '../keychron-analog-keys'
 import { parseKle } from '../kle/kle-parser'
-import { ADV_MODE_CLEAR, ADV_MODE_OKMC, ADV_MODE_TOGGLE } from '../constants/keychron'
+import { AKM_DKS, AKM_TOGGLE } from '../constants/keychron'
 
-const dks = (slot: number) => ({ advMode: ADV_MODE_OKMC, advModeData: slot })
-const none = { advMode: ADV_MODE_CLEAR, advModeData: 0 }
+// The profile stores AKM_DKS (3), not the ADV_MODE_OKMC (1) request code
+const dks = (slot: number) => ({ advMode: AKM_DKS, advModeData: slot })
+const none = { advMode: 0, advModeData: 0 }
 
 describe('keychron analog key rules', () => {
   // 0,0 0,1, an encoder, a decal, and a stick at 1,0 with directions 2,0-2,3
@@ -57,8 +58,10 @@ describe('keychron analog key rules', () => {
 
 describe('DKS slot allocation', () => {
   it('lists the key using each slot', () => {
-    const cfgs = new Map([['0,0', dks(2)], ['0,1', none], ['0,2', { advMode: ADV_MODE_TOGGLE, advModeData: 1 }], ['0,3', dks(9)]])
+    const cfgs = new Map([['0,0', dks(2)], ['0,1', none], ['0,2', { advMode: AKM_TOGGLE, advModeData: 1 }], ['0,3', dks(9)]])
     expect(dksSlotOwners(cfgs, 3)).toEqual([null, null, '0,0'])
+    // ADV_MODE_OKMC (1) is a request code and never appears in a profile
+    expect(dksSlotOwners(new Map([['0,0', { advMode: 1, advModeData: 0 }]]), 1)).toEqual([null])
   })
 
   it('reuses the slot a key already has, else takes the first free one', () => {

@@ -244,4 +244,92 @@ describe('restoreKeychronSettings', () => {
     expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 10, 3, 3, false, [0, 0b10])
     expect(api.keychronAnalogSetAdvanceModeToggle).not.toHaveBeenCalled()
   })
+  it('restores advance modes from the AKM values a profile stores and writes every key', async () => {
+    const state = emptyKeychronState()
+    state.hasAnalog = true
+    const ok = () => vi.fn(async () => true)
+    const api = {
+      keychronSetDebounce: ok(), keychronSetNkro: ok(), keychronSetReportRate: ok(), keychronSetPollRateV2: ok(),
+      keychronSetWirelessLpm: ok(), keychronSetSnapClick: ok(), keychronSaveSnapClick: ok(),
+      keychronSetPerKeyRGBType: vi.fn(async () => {}), keychronSetPerKeyColor: vi.fn(async () => {}),
+      keychronSetIndicators: vi.fn(async () => {}), keychronSetMixedRGBRegions: vi.fn(async () => {}),
+      keychronSetMixedRGBEffects: vi.fn(async () => {}), keychronSaveRGB: vi.fn(async () => {}), setVialRGBMode: vi.fn(async () => {}),
+      keychronAnalogSetProfileName: ok(), keychronAnalogSetTravel: ok(), keychronAnalogSetAdvanceModeToggle: ok(),
+      keychronAnalogSetAdvanceModeDks: ok(), keychronAnalogSetAdvanceModeGamepad: ok(), keychronAnalogSetAdvanceModeClear: ok(),
+      keychronAnalogSetSocd: ok(), keychronAnalogSaveProfile: ok(),
+      keychronAnalogSetCurve: ok(), keychronAnalogSetGameControllerMode: ok(), keychronAnalogSetProfile: ok(),
+      keychronAnalogGetProfilesInfo: vi.fn(async () => ({ profileCount: 1, socdCount: 0 })),
+    }
+    const travel = { mode: 1, actuation_point: 20, sensitivity: 3, release_sensitivity: 3 }
+    await restoreKeychronSettings(
+      {
+        analog: {
+          profiles: [
+            {
+              key_configs: {
+                '0,0': { ...travel, adv_mode: 3, adv_mode_data: 1 }, // AKM_DKS, slot 1
+                '0,1': { ...travel, adv_mode: 4, adv_mode_data: 7 }, // AKM_GAMEPAD
+                '1,0': { ...travel, adv_mode: 5 }, // AKM_TOGGLE
+                '1,1': { ...travel, adv_mode: 0 },
+              },
+              okmc_configs: [
+                {},
+                {
+                  shallow_act: 10, shallow_deact: 8, deep_act: 30, deep_deact: 28, keycodes: [4, 5, 0, 0],
+                  actions: [
+                    { shallow_act: 1, shallow_deact: 2, deep_act: 3, deep_deact: 4 },
+                    { shallow_act: 0, shallow_deact: 0, deep_act: 0, deep_deact: 0 },
+                    { shallow_act: 0, shallow_deact: 0, deep_act: 0, deep_deact: 0 },
+                    { shallow_act: 0, shallow_deact: 0, deep_act: 0, deep_deact: 15 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+      state,
+      api,
+      2,
+      2,
+    )
+    // Profile-wide setting, then every key (a key holding values of its own
+    // would keep them after a profile-wide write only)
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 20, 3, 3, true)
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 1, 20, 3, 3, false, [0b11, 0b11])
+    expect(api.keychronAnalogSetAdvanceModeDks).toHaveBeenCalledWith(
+      0, 0, 0, 1, 10, 8, 30, 28, [4, 5, 0, 0], [0x21, 0x43, 0, 0, 0, 0, 0, 0xf0],
+    )
+    expect(api.keychronAnalogSetAdvanceModeGamepad).toHaveBeenCalledWith(0, 0, 1, 7)
+    expect(api.keychronAnalogSetAdvanceModeToggle).toHaveBeenCalledTimes(1)
+    expect(api.keychronAnalogSetAdvanceModeToggle).toHaveBeenCalledWith(0, 1, 0)
+    expect(api.keychronAnalogSetAdvanceModeClear).toHaveBeenCalledWith(0, 1, 1)
+  })
+
+  it('never sends a profile-wide write with the global mode (the firmware refuses it)', async () => {
+    const state = emptyKeychronState()
+    state.hasAnalog = true
+    const ok = () => vi.fn(async () => true)
+    const api = {
+      keychronSetDebounce: ok(), keychronSetNkro: ok(), keychronSetReportRate: ok(), keychronSetPollRateV2: ok(),
+      keychronSetWirelessLpm: ok(), keychronSetSnapClick: ok(), keychronSaveSnapClick: ok(),
+      keychronSetPerKeyRGBType: vi.fn(async () => {}), keychronSetPerKeyColor: vi.fn(async () => {}),
+      keychronSetIndicators: vi.fn(async () => {}), keychronSetMixedRGBRegions: vi.fn(async () => {}),
+      keychronSetMixedRGBEffects: vi.fn(async () => {}), keychronSaveRGB: vi.fn(async () => {}), setVialRGBMode: vi.fn(async () => {}),
+      keychronAnalogSetProfileName: ok(), keychronAnalogSetTravel: ok(), keychronAnalogSetAdvanceModeToggle: ok(),
+      keychronAnalogSetAdvanceModeDks: ok(), keychronAnalogSetSocd: ok(), keychronAnalogSaveProfile: ok(),
+      keychronAnalogSetCurve: ok(), keychronAnalogSetGameControllerMode: ok(), keychronAnalogSetProfile: ok(),
+      keychronAnalogGetProfilesInfo: vi.fn(async () => ({ profileCount: 1, socdCount: 0 })),
+    }
+    const follow = { mode: 0, actuation_point: 0, sensitivity: 0, release_sensitivity: 0 }
+    await restoreKeychronSettings(
+      { analog: { profiles: [{ key_configs: { '0,0': follow, '0,1': follow } }] } },
+      state,
+      api,
+      1,
+      2,
+    )
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledTimes(1)
+    expect(api.keychronAnalogSetTravel).toHaveBeenCalledWith(0, 0, 0, 0, 0, false, [0b11])
+  })
 })

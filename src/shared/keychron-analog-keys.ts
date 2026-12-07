@@ -14,7 +14,7 @@
 // - adding DKS to a key reuses the slot the key already has, else the first
 //   free slot; with no free slot the write is refused ("space full").
 
-import { ADV_MODE_OKMC } from './constants/keychron'
+import { AKM_DKS } from './constants/keychron'
 import type { KleKey } from './kle/types'
 import type { AnalogKeyConfig } from './types/keychron'
 
@@ -93,14 +93,16 @@ export function allKeysCalibrated(required: readonly string[], calibratedRows: r
   })
 }
 
-/** Which key uses each DKS slot (null = free), from a profile's key configs. */
+/** Which key uses each DKS slot (null = free), from a profile's key configs.
+ *  The profile stores the advance mode as AKM_DKS / AKM_GAMEPAD / AKM_TOGGLE
+ *  (3/4/5), not as the ADV_MODE_* request codes. */
 export function dksSlotOwners(
   keyConfigs: ReadonlyMap<string, Pick<AnalogKeyConfig, 'advMode' | 'advModeData'>>,
   okmcCount: number,
 ): (string | null)[] {
   const owners: (string | null)[] = new Array(okmcCount).fill(null)
   for (const [pos, cfg] of keyConfigs) {
-    if (cfg.advMode !== ADV_MODE_OKMC) continue
+    if (cfg.advMode !== AKM_DKS) continue
     const slot = cfg.advModeData
     if (slot >= 0 && slot < okmcCount && owners[slot] === null) owners[slot] = pos
   }

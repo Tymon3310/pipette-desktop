@@ -84,6 +84,8 @@ export const keychronApi = {
     ),
   keychronAnalogSetAdvanceModeToggle: (profile, row, col) =>
     keychron.setKeychronAnalogAdvanceModeToggle(profile, row, col),
+  keychronAnalogSetAdvanceModeGamepad: (profile, row, col, index) =>
+    keychron.setKeychronAnalogAdvanceModeGamepad(profile, row, col, index),
 
   // --- DFU flasher ---
   keychronDfuFlash: (firmwareData) =>

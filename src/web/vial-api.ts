@@ -188,6 +188,8 @@ function createWebMembers(): Partial<VialAPI> {
       keychronProtocol.setKeychronAnalogAdvanceModeDks(profile, row, col, okmcIndex, shallowAct, shallowDeact, deepAct, deepDeact, keycodes, actions),
     keychronAnalogSetAdvanceModeToggle: (profile: number, row: number, col: number): Promise<boolean> =>
       keychronProtocol.setKeychronAnalogAdvanceModeToggle(profile, row, col),
+    keychronAnalogSetAdvanceModeGamepad: (profile: number, row: number, col: number, index: number): Promise<boolean> =>
+      keychronProtocol.setKeychronAnalogAdvanceModeGamepad(profile, row, col, index),
 
     // --- Keychron DFU Flasher ---
     keychronDfuFlash: (firmwareData: ArrayBuffer) =>

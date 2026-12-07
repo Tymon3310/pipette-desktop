@@ -121,6 +121,7 @@ export const VIAL_API_MEMBER_KINDS = {
   keychronAnalogSetAdvanceModeClear: 'request',
   keychronAnalogSetAdvanceModeDks: 'request',
   keychronAnalogSetAdvanceModeToggle: 'request',
+  keychronAnalogSetAdvanceModeGamepad: 'request',
 
   // Keychron DFU Flasher
   keychronDfuFlash: 'request',

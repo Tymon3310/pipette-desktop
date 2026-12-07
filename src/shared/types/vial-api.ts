@@ -182,6 +182,7 @@ export interface VialAPI {
   keychronAnalogSetAdvanceModeClear(profile: number, row: number, col: number): Promise<boolean>
   keychronAnalogSetAdvanceModeDks(profile: number, row: number, col: number, okmcIndex: number, shallowAct: number, shallowDeact: number, deepAct: number, deepDeact: number, keycodes: number[], actions: number[]): Promise<boolean>
   keychronAnalogSetAdvanceModeToggle(profile: number, row: number, col: number): Promise<boolean>
+  keychronAnalogSetAdvanceModeGamepad(profile: number, row: number, col: number, index: number): Promise<boolean>
 
   // Keychron DFU Flasher
   keychronDfuFlash(firmwareData: ArrayBuffer): Promise<{ success: boolean; error?: string }>

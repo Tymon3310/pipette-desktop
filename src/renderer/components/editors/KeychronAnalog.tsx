@@ -22,8 +22,7 @@ import {
   CALIB_ZERO_TRAVEL_MANUAL,
   CALIB_FULL_TRAVEL_MANUAL,
   CALIB_SAVE_AND_EXIT,
-  ADV_MODE_CLEAR,
-  ADV_MODE_OKMC,
+  AKM_DKS,
   OKMC_ACTION_NAMES,
   OKMC_ACTION_NONE,
   SOCD_TYPE_NAMES,
@@ -33,6 +32,7 @@ import { codeToLabel } from '../../../shared/keycodes/keycodes'
 import { Tooltip } from '../ui/Tooltip'
 import { BTN_SECONDARY } from '../../constants/ui-tokens'
 import { filterVisibleKeys, repositionLayoutKeys } from '../../../shared/kle/filter-keys'
+import { packOkmcActions } from '../../../shared/keychron-okmc'
 import {
   allKeysCalibrated,
   allocateDksSlots,
@@ -492,23 +492,7 @@ export function KeychronAnalog({
       return
     }
 
-    // Decode events into 4 actions per keycode slot
-    const actions: number[] = []
-
-    for (let kc = 0; kc < 4; kc++) {
-      const shallowAct = cfg.events[kc * 2] ?? OKMC_ACTION_NONE
-      const shallowDeact = cfg.events[kc * 2 + 1] ?? OKMC_ACTION_NONE
-      const deepAct = cfg.events[8 + kc * 2] ?? OKMC_ACTION_NONE
-      const deepDeact = cfg.events[8 + kc * 2 + 1] ?? OKMC_ACTION_NONE
-
-      // Pack into 2 bytes:
-      // byte0 = (shallow_act & 0x0F) | ((shallow_deact & 0x0F) << 4)
-      // byte1 = (deep_act & 0x0F) | ((deep_deact & 0x0F) << 4)
-      const b0 = (shallowAct & 0x0f) | ((shallowDeact & 0x0f) << 4)
-      const b1 = (deepAct & 0x0f) | ((deepDeact & 0x0f) << 4)
-
-      actions.push(b0, b1)
-    }
+    const actions = packOkmcActions(cfg.events)
 
     let allOk = true
     const written = new Map<string, number>()
@@ -533,7 +517,7 @@ export function KeychronAnalog({
     if (written.size > 0) {
       setAdvOverrides((prev) => {
         const next = new Map(prev)
-        for (const [pos, slot] of written) next.set(pos, { advMode: ADV_MODE_OKMC, advModeData: slot })
+        for (const [pos, slot] of written) next.set(pos, { advMode: AKM_DKS, advModeData: slot })
         return next
       })
       setDksConfigsState((prev) => {
@@ -1146,7 +1130,7 @@ export function KeychronAnalog({
                       if (cleared.length > 0) {
                         setAdvOverrides((prev) => {
                           const next = new Map(prev)
-                          for (const pos of cleared) next.set(pos, { advMode: ADV_MODE_CLEAR, advModeData: 0 })
+                          for (const pos of cleared) next.set(pos, { advMode: 0, advModeData: 0 })
                           return next
                         })
                       }
