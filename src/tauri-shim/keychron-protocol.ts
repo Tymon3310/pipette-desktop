@@ -44,7 +44,6 @@ import {
   FEATURE_SNAP_CLICK,
   FEATURE_KEYCHRON_RGB,
   FEATURE_NKRO,
-  MISC_DFU_INFO,
   MISC_DEBOUNCE,
   MISC_SNAP_CLICK,
   MISC_WIRELESS_LPM,
@@ -181,26 +180,48 @@ export async function getKeychronFirmwareVersion(): Promise<string> {
   return String.fromCharCode(...bytes)
 }
 
+/** DFU_INFO_TYPE values (keyboards/keychron/common/dfu_info.c). */
+export const DFU_BOOTLOADER_UNKNOWN = -1
+export const DFU_BOOTLOADER_OTHER = 0
+export const DFU_BOOTLOADER_STM32 = 1
+export const DFU_BOOTLOADER_WB32 = 2
+
 /**
- * Get MCU chip info via DFU_INFO_GET.
- * Request: [0xA7, 0x02]. Response: data[2]=success, data[3]=1(chip tag), data[4]=len, data[5..]=string.
+ * MCU chip and bootloader type via DFU_INFO_GET.
+ * Request: [0xA7, 0x02]. Response: data[2]=success, then TLVs from data[3]:
+ * DFU_INFO_CHIP (1) len name, DFU_INFO_TYPE (2) 1 type (1 STM32 DFU,
+ * 2 WB32 DFU, 0 other, e.g. AT32). Older firmware sends only the chip.
  */
-export async function getKeychronDfuInfo(): Promise<string> {
+export async function getKeychronDfuDetails(): Promise<{ chip: string; bootloader: number }> {
   const resp = await sendReceive(cmd(KC_MISC_CMD_GROUP, DFU_INFO_GET))
-  if (
-    resp[0] === KC_MISC_CMD_GROUP &&
-    resp[1] === DFU_INFO_GET &&
-    resp[2] === 0 && // success
-    resp[3] === 1 // DFU_INFO_CHIP tag
-  ) {
-    const len = resp[4]
-    const bytes: number[] = []
-    for (let i = 0; i < len && 5 + i < resp.length; i++) {
-      bytes.push(resp[5 + i])
-    }
-    return String.fromCharCode(...bytes)
+  const out = { chip: '', bootloader: DFU_BOOTLOADER_UNKNOWN }
+  if (resp[0] !== KC_MISC_CMD_GROUP || resp[1] !== DFU_INFO_GET || resp[2] !== 0) return out
+  let i = 3
+  while (i + 1 < resp.length) {
+    const tag = resp[i]
+    const len = resp[i + 1]
+    if (tag !== 1 && tag !== 2) break
+    const end = Math.min(i + 2 + len, resp.length)
+    const value = Array.from(resp.slice(i + 2, end))
+    if (tag === 1) out.chip = String.fromCharCode(...value)
+    else if (len === 1 && value.length === 1) out.bootloader = value[0]
+    i = end
   }
-  return ''
+  return out
+}
+
+/** The MCU chip name (DFU_INFO_CHIP), or '' when the board does not say. */
+export async function getKeychronDfuInfo(): Promise<string> {
+  return (await getKeychronDfuDetails()).chip
+}
+
+/** Whether the STM32 DFU flasher (dfu-util / WebUSB DfuSe at 0483:df11) can
+ *  update this board. WB32 and AT32 boards reboot into bootloaders the
+ *  flasher cannot handle, so they must not be offered it. Firmware without
+ *  the bootloader type falls back to the chip name. */
+export function isStm32DfuFlashable(chip: string, bootloader: number): boolean {
+  if (bootloader !== DFU_BOOTLOADER_UNKNOWN) return bootloader === DFU_BOOTLOADER_STM32
+  return chip.toUpperCase().startsWith('STM32')
 }
 
 /**
@@ -1408,14 +1429,14 @@ export async function reloadKeychron(rows?: number, cols?: number): Promise<Keyc
 
   // Step 3-5: Get firmware version, MCU info, and misc protocol IN PARALLEL
   // These commands are independent and can run simultaneously
-  const [firmwareVer, mcuInfo, misc] = await Promise.all([
+  const [firmwareVer, dfu, misc] = await Promise.all([
     getKeychronFirmwareVersion(),
-    getKeychronDfuInfo(),
+    getKeychronDfuDetails(),
     getKeychronMiscProtocol(),
   ])
   
   state.firmwareVersion = firmwareVer
-  state.mcuInfo = mcuInfo
+  state.mcuInfo = dfu.chip
   state.miscProtocolVersion = misc.version
   state.miscFeatures = misc.features
 
@@ -1433,7 +1454,9 @@ export async function reloadKeychron(rows?: number, cols?: number): Promise<Keyc
   console.log("[KC] hasWireless:", state.hasWireless, "wireless flags:", !!(state.features & (FEATURE_BLUETOOTH | FEATURE_P24G)))
   state.hasRgb = !!(state.features & FEATURE_KEYCHRON_RGB)
   state.hasAnalog = !!(state.features & FEATURE_ANALOG_MATRIX)
-  state.hasDfu = !!(state.miscFeatures & MISC_DFU_INFO) || state.mcuInfo.includes('STM32')
+  // hasDfu = Pipette's STM32 flasher can update the board (not merely that
+  // the board answers DFU_INFO_GET).
+  state.hasDfu = isStm32DfuFlashable(dfu.chip, dfu.bootloader)
   state.hasDefaultLayer = !!(state.features & FEATURE_DEFAULT_LAYER)
 
   // Step 6: Load individual features IN PARALLEL where possible

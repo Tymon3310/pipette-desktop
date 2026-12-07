@@ -6,11 +6,16 @@ import { KeychronModalShell } from './KeychronModalShell'
 import { useUnlockGate } from '../../hooks/useUnlockGate'
 import type { DeviceInfo, VilFile } from '../../../shared/types/protocol'
 import { BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER } from '../../constants/ui-tokens'
+import { checkStm32Firmware } from '../../../shared/keychron-firmware-check'
 
 /** How often to poll for the device to re-appear after DFU flashing (ms) */
 const RECONNECT_POLL_MS = 2000
 /** Maximum time to wait for the device to re-appear after DFU flashing (ms) */
 const RECONNECT_TIMEOUT_MS = 60_000
+
+function hex4(n: number): string {
+  return n.toString(16).padStart(4, '0')
+}
 
 interface KeychronDfuFlasherProps {
   isOpen: boolean
@@ -49,6 +54,8 @@ export const KeychronDfuFlasher = ({
   const backupDataRef = useRef<VilFile | null>(null)
   const [flashSuccess, setFlashSuccess] = useState<boolean | null>(null)
   const [reconnecting, setReconnecting] = useState(false)
+  /** The image lacks this keyboard's VID:PID and the user was warned once. */
+  const [mismatchWarned, setMismatchWarned] = useState(false)
   const logEndRef = useRef<HTMLDivElement>(null)
   const { t } = useTranslation()
 
@@ -85,6 +92,7 @@ export const KeychronDfuFlasher = ({
     }
 
     setSelectedFile(file)
+    setMismatchWarned(false)
     setFlashSuccess(null)
     setProgress(0)
     setLogs([`Selected firmware: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`])
@@ -137,12 +145,15 @@ export const KeychronDfuFlasher = ({
       try {
         const devices = await window.vialAPI.listDevices()
         console.log('[Flasher] Polling for reconnected devices...', devices)
+        // Only the same VID:PID: restoring the backup onto another board
+        // (any Keychron, or the only device listed) would overwrite its
+        // keymap and settings. Prefer the same serial when it is reported.
+        const same = devices.filter(
+          (d: DeviceInfo) => d.vendorId === originalDevice.vendorId && d.productId === originalDevice.productId,
+        )
         const match =
-          devices.find(
-            (d: DeviceInfo) => d.vendorId === originalDevice.vendorId && d.productId === originalDevice.productId,
-          ) ||
-          devices.find((d: DeviceInfo) => d.vendorId === originalDevice.vendorId) ||
-          (devices.length === 1 ? devices[0] : undefined)
+          same.find((d: DeviceInfo) => !!originalDevice.serialNumber && d.serialNumber === originalDevice.serialNumber) ??
+          (same.length === 1 ? same[0] : undefined)
 
         if (match) {
           console.log('[Flasher] Found matching device:', match)
@@ -253,6 +264,32 @@ export const KeychronDfuFlasher = ({
       return
     }
 
+    // Read and check the image before anything touches the keyboard.
+    let firmwareData: ArrayBuffer
+    try {
+      firmwareData = await selectedFile.arrayBuffer()
+    } catch (e: unknown) {
+      setLogs([`Error: Failed to read file data: ${e instanceof Error ? e.message : String(e)}`])
+      setFlashSuccess(false)
+      return
+    }
+    const check = checkStm32Firmware(new Uint8Array(firmwareData), originalDevice)
+    if (!check.ok) {
+      setLogs([`Error: ${check.error}`])
+      setFlashSuccess(false)
+      return
+    }
+    if (check.matchesDevice === false && !mismatchWarned) {
+      setMismatchWarned(true)
+      setLogs([
+        'Warning: this firmware does not contain the USB ID of the connected keyboard ' +
+          `(${hex4(originalDevice?.vendorId ?? 0)}:${hex4(originalDevice?.productId ?? 0)}). ` +
+          'It may be built for another board.',
+        "Click 'Flash Anyway' only if you are sure it is the right firmware.",
+      ])
+      return
+    }
+
     setIsFlashing(true)
     setFlashSuccess(null)
     setProgress(0)
@@ -277,23 +314,14 @@ export const KeychronDfuFlasher = ({
       }
     }
 
-    // Parse the file explicitly as an ArrayBuffer since Electron's isolated context removes native .path
-    let firmwareData: ArrayBuffer
-    try {
-      firmwareData = await selectedFile.arrayBuffer()
-    } catch (e: unknown) {
-      setLogs((prev) => [
-        ...prev,
-        `Error: Failed to read file data: ${e instanceof Error ? e.message : String(e)}`,
-      ])
-      setIsFlashing(false)
-      setFlashSuccess(false)
-      return
-    }
+    // A locked keyboard defers the flash until it is unlocked (or forever,
+    // if the user cancels the unlock): don't stay busy while waiting.
+    setIsFlashing(false)
 
     // Gate the actual jump + flash behind unlock
     // Note: backup is done BEFORE unlock gate, just like vial-gui does
-    guardAll(async () => {
+    void guardAll(async () => {
+      setIsFlashing(true)
       // Suppress disconnect detection BEFORE jumping to bootloader
       setSuppressDisconnect?.(true)
 
@@ -327,8 +355,10 @@ export const KeychronDfuFlasher = ({
           await waitForReconnect()
         } else {
           setFlashSuccess(false)
+          // Keep the disconnect suppressed until the user closes the
+          // flasher: the keyboard may be left in its bootloader, and the
+          // disconnect would otherwise close this dialog and its log.
           setLogs((prev) => [...prev, `Flash failed: ${result.error}`])
-          setSuppressDisconnect?.(false)
         }
       } catch (err: unknown) {
         setFlashSuccess(false)
@@ -336,7 +366,6 @@ export const KeychronDfuFlasher = ({
           ...prev,
           `IPC Error: ${err instanceof Error ? err.message : String(err)}`,
         ])
-        setSuppressDisconnect?.(false)
       } finally {
         setIsFlashing(false)
         unsubscribe()
@@ -389,7 +418,9 @@ export const KeychronDfuFlasher = ({
             >
               {isFlashing
                 ? t('keychron.flasher.flashing', 'Flashing...')
-                : t('keychron.flasher.flashFirmware', 'Flash Firmware')}
+                : mismatchWarned
+                  ? t('keychron.flasher.flashAnyway', 'Flash Anyway')
+                  : t('keychron.flasher.flashFirmware', 'Flash Firmware')}
             </button>
           )}
         </>

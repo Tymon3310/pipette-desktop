@@ -5,7 +5,7 @@
 //! flashes it with the system's `dfu-util`, reporting each output line and
 //! the progress on [`KEYCHRON_DFU_OUTPUT`].
 
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +23,10 @@ pub const KEYCHRON_DFU_OUTPUT: &str = "keychron:dfu-output";
 
 /// The STM32 system bootloader the keyboards reboot into.
 const DFU_DEVICE: &str = "0483:df11";
+
+/// dfu-util's exit code (EX_IOERR) when the device resets on `:leave`
+/// before answering the last status request, after the download finished.
+const EXIT_IO_ERROR: i32 = 74;
 
 /// How long the bootloader may take to appear, and how often it is looked for.
 const WAIT_FOR_DEVICE: Duration = Duration::from_secs(60);
@@ -130,15 +134,34 @@ impl Drop for TempFile {
     }
 }
 
-fn flash(data: &[u8], emit: &dyn Fn(DfuOutput)) -> DfuFlashResult {
-    let path = std::env::temp_dir().join(format!(
-        "keychron_firmware_{}_{}.bin",
-        std::process::id(),
-        pipette_time::now_ms()
-    ));
-    if let Err(err) = std::fs::write(&path, data) {
-        return DfuFlashResult::failed(format!("Failed to write temp firmware file: {err}"));
+/// Writes the firmware to a new file with an unpredictable name, readable
+/// only by the user (another local user cannot swap in other firmware).
+fn write_temp_firmware(data: &[u8]) -> std::io::Result<PathBuf> {
+    let mut random = [0u8; 12];
+    getrandom::fill(&mut random).map_err(|err| std::io::Error::other(err.to_string()))?;
+    let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let path = std::env::temp_dir().join(format!("keychron_firmware_{suffix}.bin"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options.open(&path)?;
+    if let Err(err) = file.write_all(data) {
+        drop(file);
+        let _ = std::fs::remove_file(&path);
+        return Err(err);
+    }
+    Ok(path)
+}
+
+fn flash(data: &[u8], emit: &dyn Fn(DfuOutput)) -> DfuFlashResult {
+    let path = match write_temp_firmware(data) {
+        Ok(path) => path,
+        Err(err) => return DfuFlashResult::failed(format!("Failed to write temp firmware file: {err}")),
+    };
     let firmware = TempFile(path);
 
     log::info!("Waiting for the DFU device");
@@ -152,7 +175,27 @@ fn flash(data: &[u8], emit: &dyn Fn(DfuOutput)) -> DfuFlashResult {
     run_dfu_util(&firmware.0, emit)
 }
 
-/// Polls `dfu-util -l` until it lists a DFU device.
+/// Whether `dfu-util -l` output lists the STM32 bootloader (any other DFU
+/// device, e.g. a different board in its bootloader, does not count).
+pub fn lists_stm32_dfu(text: &str) -> bool {
+    let wanted = format!("[{DFU_DEVICE}]");
+    text.lines()
+        .any(|line| line.trim_start().starts_with("Found DFU") && line.to_ascii_lowercase().contains(&wanted))
+}
+
+/// Whether a dfu-util line says the whole image was written.
+fn is_download_complete(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("Download done") || line.starts_with("File downloaded successfully")
+}
+
+/// Whether dfu-util's exit counts as a successful flash: exit 0, or exit 74
+/// after the download completed (the board left DFU mode first).
+pub fn flash_succeeded(code: Option<i32>, downloaded: bool) -> bool {
+    code == Some(0) || (downloaded && code == Some(EXIT_IO_ERROR))
+}
+
+/// Polls `dfu-util -l` until it lists the STM32 DFU bootloader.
 fn wait_for_device(emit: &dyn Fn(DfuOutput)) -> Result<(), DfuFlashResult> {
     let deadline = Instant::now() + WAIT_FOR_DEVICE;
     loop {
@@ -163,7 +206,7 @@ fn wait_for_device(emit: &dyn Fn(DfuOutput)) -> Result<(), DfuFlashResult> {
                     String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 );
-                if out.status.success() && text.contains("Found DFU") {
+                if out.status.success() && lists_stm32_dfu(&text) {
                     return Ok(());
                 }
             }
@@ -228,7 +271,9 @@ fn run_dfu_util(firmware: &Path, emit: &dyn Fn(DfuOutput)) -> DfuFlashResult {
     .flatten()
     .collect();
     drop(sender);
+    let mut downloaded = false;
     for line in lines {
+        downloaded |= is_download_complete(&line);
         for output in parse_output_line(&line) {
             emit(output);
         }
@@ -237,7 +282,10 @@ fn run_dfu_util(firmware: &Path, emit: &dyn Fn(DfuOutput)) -> DfuFlashResult {
         let _ = reader.join();
     }
     match child.wait() {
-        Ok(status) if status.success() => {
+        Ok(status) if flash_succeeded(status.code(), downloaded) => {
+            if !status.success() {
+                log::info!("dfu-util exited with {status} after the download finished");
+            }
             log::info!("DFU flash complete");
             emit(DfuOutput { log: Some("Flash complete.".into()), progress: Some(1.0) });
             DfuFlashResult::ok()
@@ -278,6 +326,43 @@ mod tests {
         );
         assert!(parse_output_line("   ").is_empty());
         assert_eq!(parse_output_line("Erase done."), vec![DfuOutput::log("Erase done.")]);
+    }
+
+    #[test]
+    fn only_the_stm32_bootloader_counts_as_the_dfu_device() {
+        let stm32 = "Found DFU: [0483:df11] ver=2200, devnum=9, cfg=1, intf=0, path=\"1-2\", alt=0, name=\"@Internal Flash  /0x08000000/04*016Kg\"";
+        assert!(lists_stm32_dfu(stm32));
+        assert!(lists_stm32_dfu(&stm32.to_uppercase().replacen("FOUND DFU", "Found DFU", 1)));
+        assert!(!lists_stm32_dfu("Found DFU: [342d:dfa0] ver=0100, devnum=4, cfg=1, intf=0, alt=0"));
+        assert!(!lists_stm32_dfu("Found Runtime: [0483:df11] ver=0000"));
+        assert!(!lists_stm32_dfu("dfu-util 0.11\n"));
+    }
+
+    #[test]
+    fn exit_74_after_a_finished_download_is_success() {
+        assert!(flash_succeeded(Some(0), false));
+        assert!(flash_succeeded(Some(EXIT_IO_ERROR), true));
+        assert!(!flash_succeeded(Some(EXIT_IO_ERROR), false));
+        assert!(!flash_succeeded(Some(1), true));
+        assert!(!flash_succeeded(None, true));
+        assert!(is_download_complete("Download done."));
+        assert!(is_download_complete("File downloaded successfully"));
+        assert!(!is_download_complete("Download [=====    ]  40%"));
+    }
+
+    #[test]
+    fn the_temp_firmware_file_is_new_and_private() {
+        let a = write_temp_firmware(b"abc").unwrap();
+        let b = write_temp_firmware(b"abc").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&a).unwrap(), b"abc");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        drop(TempFile(a));
+        drop(TempFile(b));
     }
 
     #[test]

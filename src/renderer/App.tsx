@@ -347,7 +347,8 @@ export function App() {
   useEscapeClose(() => setShowKeychronRgbModal(false), showKeychronRgbModal)
   useEscapeClose(() => setShowKeychronAnalogModal(false), showKeychronAnalogModal)
   useEscapeClose(() => setShowKeychronSocdModal(false), showKeychronSocdModal)
-  useEscapeClose(() => setShowKeychronFlasherModal(false), showKeychronFlasherModal)
+  // The flasher's modal shell handles Escape itself and ignores it while a
+  // flash or reconnect runs; closing it then would lose the backup restore.
 
   // Start on keyboard default layer instead of layer 0 if available
   const defaultLayer = keyboard.keychron?.defaultLayer
@@ -512,7 +513,7 @@ export function App() {
               isBridge={isBridge}
               onOpenKeychron={keychronSupported ? () => { keyboard.refreshKeychron(); setShowKeychronModal(true) } : undefined}
               onOpenKeychronRgb={(keyboard.keychron?.hasRgb && keyboard.keychron.rgb) ? () => { void keyboard.refreshKeychron().finally(() => setShowKeychronRgbModal(true)) } : undefined}
-              onOpenKeychronFlasher={keychronSupported && !isBridge ? () => setShowKeychronFlasherModal(true) : undefined}
+              onOpenKeychronFlasher={keychronSupported && !isBridge && keyboard.keychron?.hasDfu ? () => setShowKeychronFlasherModal(true) : undefined}
               onOpenKeychronAnalog={keyboard.keychron?.hasAnalog ? handleOpenKeychronAnalog : undefined}
               onOpenKeychronSocd={keyboard.keychron?.hasSnapClick ? () => setShowKeychronSocdModal(true) : undefined}
               deviceName={deviceName}

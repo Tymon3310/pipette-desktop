@@ -338,9 +338,13 @@ export namespace dfuse {
       if (unit === 'K') sectorSize *= 1024
       else if (unit === 'M') sectorSize *= 1024 * 1024
 
-      const readable = flags.includes('a') || flags.includes('g') || flags.includes('e')
-      const erasable = flags.includes('g') || flags.includes('e')
-      const writable = flags.includes('g')
+      // DfuSe memory type letter = 'a' + bits - 1: bit 0 readable,
+      // bit 1 erasable, bit 2 writable ('a' R, 'b' E, 'c' RE, 'd' W,
+      // 'e' RW, 'f' EW, 'g' REW).
+      const bits = flags.charCodeAt(0) - 0x60
+      const readable = (bits & 1) !== 0
+      const erasable = (bits & 2) !== 0
+      const writable = (bits & 4) !== 0
 
       for (let s = 0; s < count; s++) {
         segments.push({
@@ -413,6 +417,15 @@ export namespace dfuse {
       return addr
     }
 
+    /** End of the contiguous writable + erasable flash starting at `addr`. */
+    public writableEnd(addr: number): number {
+      let end = addr
+      for (const seg of this.memoryInfo?.segments ?? []) {
+        if (seg.start <= end && end < seg.end && seg.writable && seg.erasable) end = seg.end
+      }
+      return end
+    }
+
     public async erase(startAddr: number, length: number): Promise<void> {
       let addr = startAddr
       const end = startAddr + length
@@ -453,6 +466,17 @@ export namespace dfuse {
         : this.startAddress
 
       this.logMsg(`DfuSe: flashing ${total} bytes to 0x${addr.toString(16).toUpperCase()}`)
+
+      // Check the whole image fits in writable, erasable flash BEFORE
+      // erasing anything: a too-large image would otherwise leave the
+      // keyboard erased with nothing written.
+      const fitEnd = this.writableEnd(addr)
+      if (addr + total > fitEnd) {
+        throw new Error(
+          `Firmware (${total} bytes) does not fit the flash from 0x${addr.toString(16)} ` +
+            `(${Math.max(0, fitEnd - addr)} bytes writable)`,
+        )
+      }
 
       // Phase 1: Erase
       this.logMsg('Erasing...')
@@ -505,8 +529,10 @@ export async function requestAndFlashWebDfu(
     console.log('[vial] dfuRequestUsb: calling navigator.usb.requestDevice()')
     onOutput?.({ log: 'Prompting user to select USB DFU device...' })
 
+    // Only the STM32 system bootloader: another DFU device (a WB32 / AT32
+    // bootloader, a different gadget) must not get an STM32 image.
     const usbDevice = await navigator.usb.requestDevice({
-      filters: [{ classCode: 0xfe, subclassCode: 0x01 }],
+      filters: [{ vendorId: 0x0483, productId: 0xdf11 }],
     })
 
     if (!usbDevice) {
@@ -527,11 +553,18 @@ export async function requestAndFlashWebDfu(
       return { success: false, error: 'No DFU interface found on selected device' }
     }
 
-    const iface = ifaces.find((i) => i.alternate.interfaceProtocol === 2) || ifaces[0]
-    const isDfuSe = iface.alternate.interfaceProtocol === 2
-    console.log('[vial] dfuRequestUsb: using', isDfuSe ? 'DfuSe (protocol 2)' : 'plain DFU', 'interface')
+    // The internal flash alternate setting (alt 0, "@Internal Flash"), as
+    // dfu-util --alt 0 uses; option bytes / OTP alternates must not be used.
+    const dfuseIfaces = ifaces.filter((i) => i.alternate.interfaceProtocol === 2)
+    const iface =
+      dfuseIfaces.find((i) => /internal flash/i.test(i.alternate.alternateName ?? i.name ?? '')) ??
+      dfuseIfaces.find((i) => i.alternate.alternateSetting === 0)
+    if (!iface) {
+      return { success: false, error: 'The selected device has no STM32 DfuSe internal flash interface' }
+    }
+    console.log('[vial] dfuRequestUsb: using DfuSe interface, alt', iface.alternate.alternateSetting)
 
-    const dfuDev = isDfuSe ? new dfuse.Device(usbDevice, iface) : new dfu.Device(usbDevice, iface)
+    const dfuDev = new dfuse.Device(usbDevice, iface)
 
     dfuDev.logMsg = (msg: string) => {
       console.log('[vial][dfu]', msg)

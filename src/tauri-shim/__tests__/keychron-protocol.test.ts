@@ -14,6 +14,8 @@ import {
   getKeychronSupportFeature,
   getKeychronFirmwareVersion,
   getKeychronDfuInfo,
+  getKeychronDfuDetails,
+  isStm32DfuFlashable,
   getKeychronMiscProtocol,
   getKeychronDefaultLayer,
   getKeychronDebounce,
@@ -162,6 +164,25 @@ describe('Keychron Protocol — Core Detection', () => {
 
       const chip = await getKeychronDfuInfo()
       expect(chip).toBe('')
+    })
+
+    it('reads the bootloader type after the chip name', async () => {
+      // 'WB32FQ95' then DFU_INFO_TYPE(2) len 1 type 2 (WB32 DFU)
+      const name = [...'WB32FQ95'].map((c) => c.charCodeAt(0))
+      mockSendReceive.mockResolvedValueOnce(resp(0xa7, 0x02, 0x00, 0x01, name.length, ...name, 0x02, 0x01, 0x02))
+      expect(await getKeychronDfuDetails()).toEqual({ chip: 'WB32FQ95', bootloader: 2 })
+    })
+
+    it('offers the STM32 flasher only for an STM32 DFU bootloader', () => {
+      expect(isStm32DfuFlashable('STM32F401', 1)).toBe(true)
+      expect(isStm32DfuFlashable('WB32FQ95', 2)).toBe(false)
+      expect(isStm32DfuFlashable('AT32F415', 0)).toBe(false)
+      // A board built with another bootloader, even on an STM32 chip.
+      expect(isStm32DfuFlashable('STM32F401', 0)).toBe(false)
+      // Older firmware without the bootloader type: judge by the chip.
+      expect(isStm32DfuFlashable('STM32L432', -1)).toBe(true)
+      expect(isStm32DfuFlashable('AT32F415', -1)).toBe(false)
+      expect(isStm32DfuFlashable('', -1)).toBe(false)
     })
   })
 
