@@ -21,6 +21,8 @@ import { setTransport } from '../tauri-shim/transport'
 export let activeDevice: HIDDevice | null = null
 export let activeIsBridge = false
 let pendingResolver: ((data: Uint8Array) => void) | null = null
+/** The command byte the pending request's answer must echo (null: any). */
+let pendingCommand: number | null = null
 let sendMutex: Promise<void> = Promise.resolve()
 
 export function isBridgeDevice(device: HIDDevice): boolean {
@@ -105,9 +107,25 @@ function handleInputReport(event: HIDInputReportEvent): void {
   }
 
   if (!pendingResolver) return
+  // A late answer to an earlier (timed-out) request must not be taken for
+  // this one, or every later answer would be off by one.
+  const decodedCommand = activeIsBridge ? padded[0] ^ WIRELESS_RAW_HID_XOR_KEY : padded[0]
+  if (!answersCommand(pendingCommand, decodedCommand)) {
+    console.warn('[WebHID] Dropped an answer to another command:', decodedCommand.toString(16))
+    return
+  }
   const resolver = pendingResolver
   pendingResolver = null
   resolver(padded)
+}
+
+/** Whether an answer starting with `answer` can be the reply to a request
+ *  starting with `command`. VIA and Keychron commands echo their command
+ *  byte (0xFF: unhandled); Vial (0xFE) replies overwrite it, so any answer
+ *  is taken for them. */
+export function answersCommand(command: number | null, answer: number): boolean {
+  if (command === null || command === 0xfe) return true
+  return answer === command || answer === 0xff
 }
 
 function padToMsgLen(data: Uint8Array): Uint8Array {
@@ -326,6 +344,7 @@ export async function sendReceive(data: Uint8Array): Promise<Uint8Array> {
       try {
         const responsePromise = new Promise<Uint8Array>((resolve, reject) => {
           pendingResolver = resolve
+          pendingCommand = payload[0]
           setTimeout(() => {
             if (pendingResolver === resolve) {
               pendingResolver = null
@@ -369,11 +388,24 @@ export async function send(data: Uint8Array): Promise<void> {
   if (!activeDevice || !activeDevice.opened) {
     throw new Error('Device not connected')
   }
-  const payload = padToMsgLen(data)
-  const toSend = activeIsBridge
-    ? payload.map((b) => b ^ WIRELESS_RAW_HID_XOR_KEY)
-    : payload
-  await activeDevice.sendReport(0, toSend)
+  // Wait for a request in flight: a write between its command and answer
+  // could be answered in its place.
+  const unlockPrev = sendMutex
+  let releaseMutex: () => void
+  sendMutex = new Promise<void>((resolve) => {
+    releaseMutex = resolve
+  })
+  await unlockPrev
+  try {
+    if (!activeDevice || !activeDevice.opened) throw new Error('Device not connected')
+    const payload = padToMsgLen(data)
+    const toSend = activeIsBridge
+      ? payload.map((b) => b ^ WIRELESS_RAW_HID_XOR_KEY)
+      : payload
+    await activeDevice.sendReport(0, toSend)
+  } finally {
+    releaseMutex!()
+  }
 }
 
 export async function probeDevice(vendorId: number, productId: number, serialNumber?: string): Promise<ProbeResult> {
