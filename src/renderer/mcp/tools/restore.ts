@@ -82,6 +82,14 @@ export async function restoreSnapshot(args: unknown, context: McpToolContext): P
     hasChanges: requestHasChanges(request),
     readBefore: () => deviceFingerprint(actions.serialize()),
     needsUnlock: () => context.keyboard()?.state.unlockStatus.unlocked === false,
+    // The backup taken first must hold the analog profiles the restore may
+    // overwrite (actions.serialize() has none).
+    serializeBackup: kc?.hasAnalog
+      ? async () => {
+          const shown = context.keyboard()?.state ?? state
+          return withAnalog(actions.serialize(), shown.keychron ?? kc, await readAnalog(shown))
+        }
+      : undefined,
     // applyVilFile bumps keymapRestoreSeq, on which App clears the keymap
     // editor's history.
     write: async (proceed) => {

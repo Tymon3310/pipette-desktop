@@ -361,4 +361,16 @@ describe('restore with Keychron data', () => {
     expect(await restoreSnapshot({ id: 's1' }, h.context)).toEqual({ changed: false })
     expect(api.keychronAnalogReload).toHaveBeenCalledTimes(1)
   })
+
+  it('restore_snapshot backs up the analog profiles before writing', async () => {
+    const state = keychronKeyboardState()
+    const changed = analogState()
+    changed.profiles[0].keyConfigs.get('0,0')!.actuationPoint = 10
+    const file = withAnalog(serialized(state), state.keychron!, changed)
+    api.snapshotStoreLoad = vi.fn(async () => ({ success: true, data: JSON.stringify(file) }))
+    const h = harness(state)
+    await restoreSnapshot({ id: 's1' }, h.context)
+    const backup = backupJson()
+    expect((backup.keychron?.analog as { profiles: unknown[] }).profiles.length).toBeGreaterThan(0)
+  })
 })
